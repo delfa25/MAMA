@@ -4,6 +4,8 @@ Univers virtuel 3D social accessible dans le navigateur, avec un serveur multijo
 
 [Guide de publication gratuite sur Render](docs/deploiement-render.md)
 
+[Guide PWA et mobile](docs/pwa-mobile.md)
+
 ## Client React, TypeScript et Vite
 
 This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.

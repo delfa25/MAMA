@@ -113,6 +113,7 @@ export function ChatPanel({
 
   return (
     <div
+      className={`chat-panel ${isOpen ? 'chat-panel-open' : ''}`}
       style={{
         position: 'absolute',
         bottom: bottomOffset,
@@ -214,6 +215,7 @@ export function ChatPanel({
 
           <div
             ref={listRef}
+            className="chat-messages"
             style={{
               maxHeight: '140px',
               minHeight: '56px',

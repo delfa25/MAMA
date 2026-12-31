@@ -135,6 +135,7 @@ function getArrivalSpawn(from: SceneId, to: SceneId): { pos: [number, number, nu
 }
 
 export default function App() {
+  const [touchDevice] = useState(() => window.matchMedia('(pointer: coarse)').matches)
   const [activeScene, setActiveScene] = useState<SceneId>('hub')
   const activePlanet = getPlanet(activeScene)
   const [isFading, setIsFading] = useState(false)
@@ -693,7 +694,7 @@ export default function App() {
   const inspectedShopItemId = shopHoveredId ?? shopSelectedId ?? shopNearbyId
 
   return (
-    <div style={{ width: '100vw', height: '100vh', position: 'fixed', inset: 0 }}>
+    <div className="mama-game" style={{ width: '100vw', height: '100vh', position: 'fixed', inset: 0 }}>
       <HUD
         joystickRef={joystickRef}
         isTutorialOpen={isTutorialOpen}
@@ -860,9 +861,9 @@ export default function App() {
       />
 
       <Canvas
-        dpr={[1, 1.5]} // Limite la résolution pour garder la fluidité sur T440s & mobile
+        dpr={touchDevice ? [1, 1.25] : [1, 1.5]}
         camera={{ position: [0, 2.8, 17.7], fov: 60 }}
-        gl={{ toneMapping: ACESFilmicToneMapping, antialias: true }}
+        gl={{ toneMapping: ACESFilmicToneMapping, antialias: !touchDevice }}
         style={{ touchAction: 'none' }}
       >
         <XR store={store}>

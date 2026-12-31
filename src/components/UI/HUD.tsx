@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type PointerEvent, type RefObject } from 'react'
+import { PwaInstallButton } from '../../pwa/pwa'
 import type { JoystickState } from '../Player/AvatarController'
 import type { EmoteId } from '../Player/AvatarModel'
 import type { ConnectionStatus } from '../../network/colyseusClient'
@@ -110,10 +111,12 @@ function TouchJoystick({ joystickRef }: { joystickRef: RefObject<JoystickState> 
   return (
     <div
       ref={baseRef}
+      className="hud-joystick"
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
+      onLostPointerCapture={resetKnob}
       style={{
         position: 'absolute',
         bottom: 24,
@@ -270,6 +273,7 @@ export function HUD({
       >
         {/* Badge discret de connexion + pseudo local en haut à gauche */}
         <div
+          className="hud-top-left"
           style={{
             position: 'absolute',
             top: 16,
@@ -356,6 +360,7 @@ export function HUD({
 
         {/* Contrôles discrets en haut à droite : Solde Delix, Mute, Classement, Tutoriel */}
         <div
+          className="hud-top-right"
           style={{
             position: 'absolute',
             top: 16,
@@ -494,6 +499,7 @@ export function HUD({
         {/* Boutons bas à droite : Émotes (popup) + Toggle Marche / Course */}
         <div
           ref={emoteMenuRef}
+          className="hud-actions"
           style={{
             position: 'absolute',
             bottom: 24,
@@ -614,6 +620,7 @@ export function HUD({
 
         {/* Bouton Entrer en VR */}
         <button
+          className="hud-vr"
           type="button"
           onClick={onEnterVR}
           style={{
@@ -732,6 +739,7 @@ export function HUD({
               </div>
             </div>
 
+            <PwaInstallButton />
             <button
               type="button"
               onClick={() => onToggleTutorial(false)}
