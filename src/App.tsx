@@ -1,0 +1,1041 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Canvas } from '@react-three/fiber'
+import { XR, createXRStore } from '@react-three/xr'
+import { ACESFilmicToneMapping, type Group } from 'three'
+import { HubEnvironment } from './components/Scene/HubEnvironment'
+import { Lighting } from './components/Scene/Lighting'
+import { Portal } from './components/Scene/Portal'
+import { LeaderboardBoard } from './components/Scene/LeaderboardBoard'
+import { DroppedItems } from './components/Scene/DroppedItems'
+import { HubScene } from './scenes/Hub'
+import { PlanetRegion } from './worlds/PlanetRegion'
+import { getPlanet, PLANETS } from './worlds/planets'
+import { ALIEN_COLLIDERS } from './worlds/planetLayout'
+import { EARTH_BOUNDS, EARTH_CAMERA_BOUNDS, EARTH_COLLIDERS } from './scenes/Earth/earthLayout'
+import {
+  findNearestAvailableSeat,
+  HUB_CAMERA_BOUNDS,
+  HUB_COLLIDERS,
+  HUB_LEADERBOARD_POS,
+  HUB_PORTAL_COLLECTE_POS,
+  HUB_PORTAL_SHOP_POS,
+  HUB_PORTAL_TIR_POS,
+  HUB_ROOM_BOUNDS,
+  HUB_SEATS,
+  type SeatSpot,
+} from './scenes/Hub/hubLayout'
+import { AvatarController, type EmoteTrigger, type JoystickState } from './components/Player/AvatarController'
+import type { AvatarAnim, EmoteId } from './components/Player/AvatarModel'
+import { CameraRig } from './components/Player/CameraRig'
+import { RemotePlayers } from './components/Player/RemotePlayers'
+import { HUD, type SceneId } from './components/UI/HUD'
+import { ChatPanel } from './components/UI/ChatPanel'
+import { InventoryBag } from './components/UI/InventoryBag'
+import { TradeModal } from './components/UI/TradeModal'
+import { MiniGame1 } from './games/MiniGame1'
+import { MiniGame1HUD } from './games/MiniGame1/MiniGame1HUD'
+import {
+  COLLECTE_CAMERA_BOUNDS,
+  COLLECTE_COLLIDERS,
+  COLLECTE_ROOM_BOUNDS,
+  createInitialHudState,
+  type MiniGame1HudState,
+} from './games/MiniGame1/constants'
+import { MiniGame2 } from './games/MiniGame2'
+import { MiniGame2HUD } from './games/MiniGame2/MiniGame2HUD'
+import {
+  TIR_CAMERA_BOUNDS,
+  TIR_COLLIDERS,
+  TIR_ROOM_BOUNDS,
+  createInitialMg2HudState,
+  type MiniGame2HudState,
+} from './games/MiniGame2/constants'
+import { resolveActiveRangeWeapon } from './procedural/weaponStats'
+import { ShopRoom } from './scenes/ShopRoom'
+import {
+  SHOP_CAMERA_BOUNDS,
+  SHOP_COLLIDERS,
+  SHOP_ROOM_BOUNDS,
+} from './scenes/ShopRoom/shopLayout'
+import { ShopHUD } from './scenes/ShopRoom/ShopHUD'
+import { isSfxMuted, playPortal, setSfxMuted } from './utils/sfx'
+import {
+  MamaNetworkClient,
+  loadNickname,
+  loadPlayerColor,
+  saveNickname,
+  savePlayerColor,
+  type ChatMessage,
+  type NetworkSnapshot,
+  type RemotePlayerData,
+  type TradeInviteEvent,
+  type TradeStateEvent,
+  type TradeWaitingEvent,
+} from './network/colyseusClient'
+import { loadAvatarId, saveAvatarId, type AvatarId } from './constants/avatars'
+import { getShopItem } from './data/shopCatalog'
+import {
+  addDelix,
+  addOwnedItem,
+  applyTradeSwap,
+  equipShopItem,
+  loadEconomyState,
+  purchaseShopItem,
+  removeOwnedItem,
+  saveEconomyState,
+  type EconomyState,
+} from './state/economyStore'
+import {
+  createEmptyLeaderboards,
+  loadLocalLeaderboards,
+  mergeLeaderboards,
+  recordLocalScore,
+  type GameId,
+  type LeaderboardState,
+} from './services/leaderboard'
+
+const store = createXRStore()
+
+const TELEPORT_COOLDOWN_MS = 1000
+const FADE_HALF_DURATION_MS = 90 // 180 ms total (90 ms fermeture + 90 ms ouverture)
+
+const INITIAL_NETWORK_SNAPSHOT: NetworkSnapshot = {
+  status: 'offline',
+  roomName: null,
+  sessionId: null,
+  playerCount: 1,
+  roster: [],
+  droppedItems: [],
+}
+
+const CHAT_HISTORY_LIMIT = 20
+const CHAT_BUBBLE_DURATION_MS = 4000
+const TOAST_DURATION_MS = 2800
+
+function getArrivalSpawn(from: SceneId, to: SceneId): { pos: [number, number, number]; yaw: number } {
+  if (to === 'hub') {
+    const planet = getPlanet(from)
+    if (planet) {
+      return { pos: [planet.gate[0], 0, planet.gate[2] + 2.8], yaw: 0 }
+    }
+    if (from === 'tir') {
+      // Dos au portail violet (Stand de Tir)
+      return { pos: [HUB_PORTAL_TIR_POS[0], 0, HUB_PORTAL_TIR_POS[2] + 2.8], yaw: 0 }
+    }
+    if (from === 'shop') {
+      // Dos au portail doré (Boutique)
+      return { pos: [HUB_PORTAL_SHOP_POS[0], 0, HUB_PORTAL_SHOP_POS[2] + 2.8], yaw: 0 }
+    }
+    // Dos au portail cyan (Collecte d'Orbes)
+    return { pos: [HUB_PORTAL_COLLECTE_POS[0], 0, HUB_PORTAL_COLLECTE_POS[2] + 2.8], yaw: 0 }
+  }
+  if (getPlanet(to)) return { pos: [0, 0, -11], yaw: 0 }
+  // Dos au portail de retour à l'intérieur de Collecte d'Orbes / Stand de Tir / Boutique
+  return { pos: [0, 0, -3.2], yaw: 0 }
+}
+
+export default function App() {
+  const [activeScene, setActiveScene] = useState<SceneId>('hub')
+  const activePlanet = getPlanet(activeScene)
+  const [isFading, setIsFading] = useState(false)
+  const [isTutorialOpen, setIsTutorialOpen] = useState(false)
+  const [isLeaderboardOpen, setIsLeaderboardOpen] = useState(false)
+  const [isBagOpen, setIsBagOpen] = useState(false)
+  const [isChatFocused, setIsChatFocused] = useState(false)
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([])
+  const [activeBubbles, setActiveBubbles] = useState<Record<string, string>>({})
+  const [rewardToast, setRewardToast] = useState<string | null>(null)
+  const [emoteTrigger, setEmoteTrigger] = useState<EmoteTrigger | null>(null)
+  const [isMuted, setIsMuted] = useState<boolean>(() => isSfxMuted())
+  const [sprintToggled, setSprintToggled] = useState(false)
+  const [nickname, setNickname] = useState<string>(() => loadNickname())
+  const [playerColor, setPlayerColor] = useState<string>(() => loadPlayerColor())
+  const [economy, setEconomy] = useState<EconomyState>(() => loadEconomyState(loadAvatarId()))
+  const [networkSnapshot, setNetworkSnapshot] = useState<NetworkSnapshot>(INITIAL_NETWORK_SNAPSHOT)
+
+  // États d'échange P2P privé
+  const [incomingTradeInvite, setIncomingTradeInvite] = useState<TradeInviteEvent | null>(null)
+  const [waitingTrade, setWaitingTrade] = useState<TradeWaitingEvent | null>(null)
+  const [activeTrade, setActiveTrade] = useState<TradeStateEvent | null>(null)
+
+  // États d'inspection dans la salle Boutique 3D
+  const [shopSelectedId, setShopSelectedId] = useState<string | null>(null)
+  const [shopHoveredId, setShopHoveredId] = useState<string | null>(null)
+  const [shopNearbyId, setShopNearbyId] = useState<string | null>(null)
+
+  // État d'assise dans le Salon du Hub
+  const [activeSeat, setActiveSeat] = useState<SeatSpot | null>(null)
+  const [nearbySeat, setNearbySeat] = useState<SeatSpot | null>(null)
+
+  const occupiedSeatIds = useMemo(() => {
+    const set = new Set<string>()
+    for (const p of networkSnapshot.roster) {
+      if (p.seatId) set.add(p.seatId)
+    }
+    return set
+  }, [networkSnapshot.roster])
+
+  const activeAvatarId: AvatarId = useMemo(() => {
+    const skin = getShopItem(economy.equipped.skinId)
+    return skin?.category === 'skin' && skin.avatarId ? skin.avatarId : 'elf_male'
+  }, [economy.equipped.skinId])
+
+  const [localLeaderboards, setLocalLeaderboards] = useState<LeaderboardState>(() =>
+    loadLocalLeaderboards(),
+  )
+  const [remoteLeaderboards, setRemoteLeaderboards] = useState<LeaderboardState>(() =>
+    createEmptyLeaderboards(),
+  )
+  const mergedLeaderboards = useMemo(
+    () => mergeLeaderboards(localLeaderboards, remoteLeaderboards),
+    [localLeaderboards, remoteLeaderboards],
+  )
+
+  const [minigame1Hud, setMinigame1Hud] = useState<MiniGame1HudState>(() => createInitialHudState())
+  const [minigame1StartSignal, setMinigame1StartSignal] = useState(0)
+  const [minigame2Hud, setMinigame2Hud] = useState<MiniGame2HudState>(() =>
+    createInitialMg2HudState(),
+  )
+  const [minigame2StartSignal, setMinigame2StartSignal] = useState(0)
+  const [rangeWeaponSlot, setRangeWeaponSlot] = useState<1 | 2>(1)
+  const [shotRecoilTrigger, setShotRecoilTrigger] = useState(0)
+
+  const slot1Weapon = useMemo(
+    () => resolveActiveRangeWeapon(1, economy.ownedIds, economy.equipped.weaponId),
+    [economy.equipped.weaponId, economy.ownedIds],
+  )
+  const slot2Weapon = useMemo(
+    () => resolveActiveRangeWeapon(2, economy.ownedIds, economy.equipped.weaponId),
+    [economy.equipped.weaponId, economy.ownedIds],
+  )
+  const activeRangeWeapon = activeScene === 'tir' ? (rangeWeaponSlot === 1 ? slot1Weapon : slot2Weapon) : null
+
+  const activeSceneRef = useRef<SceneId>('hub')
+  const nicknameRef = useRef(nickname)
+  const playerColorRef = useRef(playerColor)
+  const playerRef = useRef<Group | null>(null)
+  const joystickRef = useRef<JoystickState>({ x: 0, y: 0 })
+  const cameraYawRef = useRef<number>(Math.PI) // Au démarrage, face aux portails (-Z)
+  const snapRequestedRef = useRef<boolean>(false)
+  const isRunningRef = useRef<boolean>(false)
+  const cooldownUntilRef = useRef<number>(0)
+  const transitionTimerRef = useRef<number | null>(null)
+  const rewardTimerRef = useRef<number | null>(null)
+  const isTransitioningRef = useRef<boolean>(false)
+  const networkClientRef = useRef<MamaNetworkClient | null>(null)
+  const claimedPlanetRewardsRef = useRef(new Set<string>())
+  const remotePlayersRef = useRef<Map<string, RemotePlayerData>>(new Map())
+  const bubbleTimersRef = useRef<Map<string, number>>(new Map())
+  const initialProfileRef = useRef({
+    nickname,
+    color: playerColor,
+    avatarId: activeAvatarId,
+    outfitId: economy.equipped.outfitId,
+    weaponId: economy.equipped.weaponId,
+    accessoryId: economy.equipped.accessoryId,
+  })
+
+  useEffect(() => {
+    activeSceneRef.current = activeScene
+  }, [activeScene])
+
+  useEffect(() => {
+    nicknameRef.current = nickname
+  }, [nickname])
+
+  const syncProfile = useCallback(
+    (nextName: string, nextEconomy: EconomyState) => {
+      const skin = getShopItem(nextEconomy.equipped.skinId)
+      const nextAvatarId: AvatarId =
+        skin?.category === 'skin' && skin.avatarId ? skin.avatarId : 'elf_male'
+      saveAvatarId(nextAvatarId)
+      networkClientRef.current?.updateProfile({
+        nickname: nextName,
+        color: playerColorRef.current,
+        avatarId: nextAvatarId,
+        outfitId: nextEconomy.equipped.outfitId,
+        weaponId: nextEconomy.equipped.weaponId,
+        accessoryId: nextEconomy.equipped.accessoryId,
+      })
+    },
+    [],
+  )
+
+  const showToast = useCallback((text: string) => {
+    if (!text) return
+    if (rewardTimerRef.current !== null) {
+      window.clearTimeout(rewardTimerRef.current)
+    }
+    setRewardToast(text)
+    rewardTimerRef.current = window.setTimeout(() => {
+      setRewardToast(null)
+      rewardTimerRef.current = null
+    }, TOAST_DURATION_MS)
+  }, [])
+
+  const clearAllBubbles = useCallback(() => {
+    bubbleTimersRef.current.forEach((timerId) => window.clearTimeout(timerId))
+    bubbleTimersRef.current.clear()
+    setActiveBubbles({})
+  }, [])
+
+  const handleChatMessage = useCallback((message: ChatMessage) => {
+    setChatMessages((prev) => {
+      const next = [...prev, message]
+      return next.length > CHAT_HISTORY_LIMIT ? next.slice(-CHAT_HISTORY_LIMIT) : next
+    })
+
+    if (!message.sessionId) return
+    const prevTimer = bubbleTimersRef.current.get(message.sessionId)
+    if (prevTimer !== undefined) {
+      window.clearTimeout(prevTimer)
+    }
+
+    setActiveBubbles((prev) => ({
+      ...prev,
+      [message.sessionId]: message.text,
+    }))
+
+    const timerId = window.setTimeout(() => {
+      bubbleTimersRef.current.delete(message.sessionId)
+      setActiveBubbles((prev) => {
+        if (!(message.sessionId in prev)) return prev
+        const next = { ...prev }
+        delete next[message.sessionId]
+        return next
+      })
+    }, CHAT_BUBBLE_DURATION_MS)
+    bubbleTimersRef.current.set(message.sessionId, timerId)
+  }, [])
+
+  const handleChatHistory = useCallback(
+    (messages: ChatMessage[]) => {
+      setChatMessages(messages)
+      if (messages.length === 0) {
+        clearAllBubbles()
+      }
+    },
+    [clearAllBubbles],
+  )
+
+  const handleAwardDelix = useCallback(
+    (amount: number) => {
+      if (amount <= 0) return
+      setEconomy((prev) => addDelix(prev, amount))
+      showToast(`+${amount} Delix`)
+    },
+    [showToast],
+  )
+
+  const handlePlanetReward = useCallback((key: string, amount: number) => {
+    if (claimedPlanetRewardsRef.current.has(key)) return
+    claimedPlanetRewardsRef.current.add(key)
+    try {
+      const storageKey = key === 'terre_trail' ? 'mama_terre_sentier_complete' : `mama_planet_reward_${key}`
+      if (window.localStorage.getItem(storageKey) === '1') return
+      window.localStorage.setItem(storageKey, '1')
+    } catch {
+      // La récompense reste unique pendant cette session si le stockage est indisponible.
+    }
+    handleAwardDelix(amount)
+  }, [handleAwardDelix])
+
+  // Raccourcis I / Tab pour ouvrir/fermer le Sac (désactivés quand le chat ou une autre modale est actif)
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isChatFocused) return
+      const target = event.target
+      const inField =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement
+      if (inField) return
+
+      const key = event.key.toLowerCase()
+      if (key === 'i' || event.key === 'Tab') {
+        event.preventDefault()
+        setIsTutorialOpen(false)
+        setIsLeaderboardOpen(false)
+        setIsBagOpen((prev) => !prev)
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [isChatFocused])
+
+  // Initialise le client Colyseus une fois (repli solo transparent si le serveur est arrêté)
+  useEffect(() => {
+    const client = new MamaNetworkClient(
+      initialProfileRef.current,
+      setNetworkSnapshot,
+      {
+        onLeaderboard: setRemoteLeaderboards,
+        onChatMessage: handleChatMessage,
+        onChatHistory: handleChatHistory,
+        onWalletUpdate: (delix) => {
+          setEconomy((prev) => {
+            const next = { ...prev, delix }
+            saveEconomyState(next)
+            return next
+          })
+        },
+        onDropAccepted: ({ itemId }) => {
+          setEconomy((prev) => {
+            const next = removeOwnedItem(prev, itemId)
+            syncProfile(nicknameRef.current, next)
+            return next
+          })
+          const name = getShopItem(itemId)?.name ?? itemId
+          showToast(`Déposé : ${name}`)
+        },
+        onDropRejected: ({ reason }) => {
+          showToast(reason === 'room_full' ? 'Trop d’objets au sol dans cette salle' : 'Dépôt refusé')
+        },
+        onPickupAccepted: ({ itemId }) => {
+          setEconomy((prev) => addOwnedItem(prev, itemId))
+          const name = getShopItem(itemId)?.name ?? itemId
+          showToast(`Ramassé : ${name}`)
+        },
+        onTradeInvite: (invite) => {
+          setIncomingTradeInvite(invite)
+        },
+        onTradeWaiting: (wait) => {
+          setWaitingTrade(wait)
+        },
+        onTradeState: (state) => {
+          setIncomingTradeInvite(null)
+          setWaitingTrade(null)
+          setIsBagOpen(false)
+          setActiveTrade(state)
+        },
+        onTradeComplete: (swap) => {
+          setIncomingTradeInvite(null)
+          setWaitingTrade(null)
+          setActiveTrade(null)
+          setEconomy((prev) => {
+            const next = applyTradeSwap(
+              prev,
+              swap.giveItems,
+              swap.giveDelix,
+              swap.receiveItems,
+              swap.receiveDelix,
+            )
+            syncProfile(nicknameRef.current, next)
+            return next
+          })
+          showToast('Échange effectué !')
+        },
+        onTradeCancelled: ({ reason }) => {
+          setIncomingTradeInvite(null)
+          setWaitingTrade(null)
+          setActiveTrade(null)
+          if (reason === 'declined') showToast('Échange refusé')
+          else if (reason === 'cancelled') showToast('Échange annulé')
+          else if (reason === 'disconnected') showToast('Partenaire déconnecté')
+        },
+        onTradeError: ({ reason }) => {
+          setWaitingTrade(null)
+          showToast(reason === 'busy' ? 'Joueur déjà en échange' : 'Joueur introuvable')
+        },
+      },
+    )
+    networkClientRef.current = client
+    remotePlayersRef.current = client.remotePlayers
+    const bubbleTimers = bubbleTimersRef.current
+
+    return () => {
+      client.dispose()
+      networkClientRef.current = null
+      bubbleTimers.forEach((timerId) => window.clearTimeout(timerId))
+      bubbleTimers.clear()
+      if (transitionTimerRef.current !== null) {
+        window.clearTimeout(transitionTimerRef.current)
+      }
+      if (rewardTimerRef.current !== null) {
+        window.clearTimeout(rewardTimerRef.current)
+      }
+    }
+  }, [handleChatHistory, handleChatMessage, showToast, syncProfile])
+
+  // Change de room Colyseus à chaque changement de scène (hub <-> collecte <-> tir <-> shop)
+  useEffect(() => {
+    const client = networkClientRef.current
+    if (!client) return
+    const player = playerRef.current
+    const x = player ? player.position.x : 0
+    const z = player ? player.position.z : activeScene === 'hub' ? 2 : -3.2
+    const rotY = player ? player.rotation.y : activeScene === 'hub' ? Math.PI : 0
+    void client.switchRoom(activeScene, x, z, rotY)
+  }, [activeScene])
+
+  const handleMoveSample = useCallback(
+    (x: number, z: number, rotY: number, anim: AvatarAnim, seatId = '') => {
+      networkClientRef.current?.sendMove(x, z, rotY, anim, seatId)
+    },
+    [],
+  )
+
+  const handleStandUp = useCallback(() => {
+    if (!activeSeat) return
+    const player = playerRef.current
+    if (player) {
+      player.position.set(activeSeat.exitX, 0, activeSeat.exitZ)
+      player.rotation.y = activeSeat.yaw
+      networkClientRef.current?.sendMove(activeSeat.exitX, activeSeat.exitZ, activeSeat.yaw, 'idle', '')
+    }
+    setActiveSeat(null)
+  }, [activeSeat])
+
+  const handleSitFurniture = useCallback(
+    (furnitureId: string) => {
+      if (activeSceneRef.current !== 'hub') return
+      const player = playerRef.current
+      const px = player ? player.position.x : 0
+      const pz = player ? player.position.z : 0
+      const seat = findNearestAvailableSeat(px, pz, HUB_SEATS, occupiedSeatIds, 7.5, furnitureId)
+      if (!seat) {
+        showToast('Approche-toi du siège (ou place occupée)')
+        return
+      }
+      setActiveSeat(seat)
+      setNearbySeat(null)
+      networkClientRef.current?.sendMove(seat.x, seat.z, seat.yaw, 'sit', seat.id)
+    },
+    [occupiedSeatIds, showToast],
+  )
+
+  const handleToggleSit = useCallback(() => {
+    if (activeSeat) {
+      handleStandUp()
+      return
+    }
+    if (!nearbySeat || occupiedSeatIds.has(nearbySeat.id)) return
+    setActiveSeat(nearbySeat)
+    setNearbySeat(null)
+    networkClientRef.current?.sendMove(
+      nearbySeat.x,
+      nearbySeat.z,
+      nearbySeat.yaw,
+      'sit',
+      nearbySeat.id,
+    )
+  }, [activeSeat, handleStandUp, nearbySeat, occupiedSeatIds])
+
+  const handleChangeNickname = useCallback(
+    (nextNickname: string) => {
+      const saved = saveNickname(nextNickname)
+      setNickname(saved)
+      syncProfile(saved, economy)
+    },
+    [economy, syncProfile],
+  )
+
+  const handleChangeColor = useCallback((color: string) => {
+    const saved = savePlayerColor(color)
+    playerColorRef.current = saved
+    setPlayerColor(saved)
+    syncProfile(nicknameRef.current, economy)
+  }, [economy, syncProfile])
+
+  const handleBuyItem = useCallback(
+    (itemId: string) => {
+      setEconomy((prev) => {
+        const res = purchaseShopItem(prev, itemId)
+        if (res.ok) {
+          syncProfile(nickname, res.state)
+        }
+        return res.state
+      })
+    },
+    [nickname, syncProfile],
+  )
+
+  const handleEquipItem = useCallback(
+    (itemId: string) => {
+      setEconomy((prev) => {
+        const next = equipShopItem(prev, itemId)
+        syncProfile(nickname, next)
+        return next
+      })
+    },
+    [nickname, syncProfile],
+  )
+
+  const handleDropItem = useCallback((itemId: string) => {
+    const player = playerRef.current
+    const yaw = player ? player.rotation.y : 0
+    const x = (player ? player.position.x : 0) + Math.sin(yaw) * 1.4
+    const z = (player ? player.position.z : 0) + Math.cos(yaw) * 1.4
+    networkClientRef.current?.dropItem(itemId, x, z)
+  }, [])
+
+  const handlePickupItem = useCallback((dropId: string) => {
+    networkClientRef.current?.pickupItem(dropId)
+  }, [])
+
+  const handleRequestTrade = useCallback(
+    (targetSessionId: string) => {
+      if (activeTrade || waitingTrade) return
+      setIsBagOpen(false)
+      if (!networkClientRef.current?.requestTrade(targetSessionId)) {
+        showToast('Serveur hors ligne')
+      }
+    },
+    [activeTrade, showToast, waitingTrade],
+  )
+
+  const handleRecordScore = useCallback(
+    (game: GameId, value: number) => {
+      setLocalLeaderboards((prev) => recordLocalScore(prev, game, nickname, value))
+      networkClientRef.current?.submitScore(game, value, nickname)
+    },
+    [nickname],
+  )
+
+  const navigateTo = useCallback((scene: SceneId) => {
+    if (isTransitioningRef.current) return
+    const fromScene = activeSceneRef.current
+    isTransitioningRef.current = true
+    cooldownUntilRef.current = performance.now() + TELEPORT_COOLDOWN_MS
+    playPortal()
+    setIsFading(true)
+
+    transitionTimerRef.current = window.setTimeout(() => {
+      const arrival = getArrivalSpawn(fromScene, scene)
+      const player = playerRef.current
+      if (player) {
+        player.position.set(arrival.pos[0], arrival.pos[1], arrival.pos[2])
+        player.rotation.y = arrival.yaw
+      }
+      cameraYawRef.current = arrival.yaw
+      snapRequestedRef.current = true
+      cooldownUntilRef.current = performance.now() + TELEPORT_COOLDOWN_MS
+
+      if (scene === 'collecte') {
+        setMinigame1StartSignal(0)
+        setMinigame1Hud(createInitialHudState())
+      } else if (scene === 'tir') {
+        setMinigame2StartSignal(0)
+        setMinigame2Hud(createInitialMg2HudState())
+      } else if (scene === 'shop') {
+        setShopSelectedId(null)
+        setShopHoveredId(null)
+        setShopNearbyId(null)
+      }
+
+      setActiveSeat(null)
+      setNearbySeat(null)
+      setActiveScene(scene)
+      setIsFading(false)
+      isTransitioningRef.current = false
+      transitionTimerRef.current = null
+    }, FADE_HALF_DURATION_MS)
+  }, [])
+
+  const handleToggleMute = useCallback(() => {
+    setIsMuted((prev) => {
+      const next = !prev
+      setSfxMuted(next)
+      return next
+    })
+  }, [])
+
+  const handleSendChatMessage = useCallback((text: string): boolean => {
+    return networkClientRef.current?.sendChatMessage(text) ?? false
+  }, [])
+
+  const handleTriggerEmote = useCallback((emote: EmoteId) => {
+    setEmoteTrigger((prev) => ({ id: (prev?.id ?? 0) + 1, emote }))
+  }, [])
+
+  const handleStartMiniGame1 = useCallback(() => {
+    setMinigame1StartSignal((n) => n + 1)
+  }, [])
+
+  const handleStartMiniGame2 = useCallback(() => {
+    setMinigame2StartSignal((n) => n + 1)
+  }, [])
+
+  const tradeBlocking = activeTrade !== null
+  const modalsOpen = isTutorialOpen || isLeaderboardOpen || isBagOpen || tradeBlocking
+  const shortcutsDisabled = modalsOpen || isChatFocused
+  const localChatBubble = networkSnapshot.sessionId
+    ? (activeBubbles[networkSnapshot.sessionId] ?? null)
+    : null
+
+  // Raccourcis E (s'asseoir / se lever), Échap / Espace (se lever) dans le Salon du Hub
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (activeSceneRef.current !== 'hub' || shortcutsDisabled) return
+      const target = event.target
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement
+      ) {
+        return
+      }
+      const key = event.key.toLowerCase()
+      if (key === 'e') {
+        event.preventDefault()
+        handleToggleSit()
+      } else if ((event.key === 'Escape' || event.key === ' ') && activeSeat) {
+        event.preventDefault()
+        handleStandUp()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [activeSeat, handleStandUp, handleToggleSit, shortcutsDisabled])
+
+  // Priorité fiche Boutique : survol souris > article sélectionné (clic) > article à proximité
+  const inspectedShopItemId = shopHoveredId ?? shopSelectedId ?? shopNearbyId
+
+  return (
+    <div style={{ width: '100vw', height: '100vh', position: 'fixed', inset: 0 }}>
+      <HUD
+        joystickRef={joystickRef}
+        isTutorialOpen={isTutorialOpen}
+        isLeaderboardOpen={isLeaderboardOpen}
+        isBagOpen={isBagOpen}
+        delixBalance={economy.delix}
+        leaderboards={mergedLeaderboards}
+        isMuted={isMuted}
+        sprintToggled={sprintToggled}
+        disableEmoteShortcuts={shortcutsDisabled || activeScene === 'tir'}
+        nickname={nickname}
+        connectionStatus={networkSnapshot.status}
+        playerCount={networkSnapshot.playerCount}
+        onChangeNickname={handleChangeNickname}
+        onTriggerEmote={handleTriggerEmote}
+        onToggleSprint={() => setSprintToggled((prev) => !prev)}
+        onToggleMute={handleToggleMute}
+        onToggleTutorial={setIsTutorialOpen}
+        onToggleLeaderboard={setIsLeaderboardOpen}
+        onToggleBag={setIsBagOpen}
+        onEnterVR={() => void store.enterVR()}
+      />
+
+      <InventoryBag
+        isOpen={isBagOpen}
+        playerColor={playerColor}
+        onColorChange={handleChangeColor}
+        economy={economy}
+        connectionStatus={networkSnapshot.status}
+        nearbyPlayers={networkSnapshot.roster}
+        onClose={() => setIsBagOpen(false)}
+        onEquip={handleEquipItem}
+        onDrop={handleDropItem}
+        onRequestTrade={handleRequestTrade}
+      />
+
+      <TradeModal
+        economy={economy}
+        incomingInvite={incomingTradeInvite}
+        waitingTrade={waitingTrade}
+        activeTrade={activeTrade}
+        onAcceptInvite={(tradeId) => networkClientRef.current?.acceptTrade(tradeId)}
+        onDeclineInvite={(tradeId) => networkClientRef.current?.declineTrade(tradeId)}
+        onUpdateOffer={(tradeId, items, delix) =>
+          networkClientRef.current?.updateTradeOffer(tradeId, items, delix)
+        }
+        onConfirm={(tradeId) => networkClientRef.current?.confirmTrade(tradeId)}
+        onCancel={(tradeId) => networkClientRef.current?.cancelTrade(tradeId)}
+      />
+
+      {rewardToast && (
+        <div
+          role="status"
+          style={{
+            position: 'absolute',
+            top: 96,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            padding: '7px 16px',
+            borderRadius: '999px',
+            background: 'rgba(11, 14, 20, 0.88)',
+            border: '1px solid rgba(251, 191, 36, 0.85)',
+            color: '#fbbf24',
+            fontFamily: 'system-ui, sans-serif',
+            fontSize: '14px',
+            fontWeight: 700,
+            pointerEvents: 'none',
+            zIndex: 25,
+          }}
+        >
+          {rewardToast}
+        </div>
+      )}
+
+      <ChatPanel
+        messages={chatMessages}
+        connectionStatus={networkSnapshot.status}
+        disableHotkey={modalsOpen}
+        onSendMessage={handleSendChatMessage}
+        onFocusChange={setIsChatFocused}
+      />
+
+      {activeScene === 'hub' && !modalsOpen && (activeSeat || nearbySeat) && (
+        <button
+          type="button"
+          onClick={handleToggleSit}
+          style={{
+            position: 'absolute',
+            bottom: 78,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            padding: '8px 16px',
+            borderRadius: '999px',
+            border: `1px solid ${activeSeat ? 'rgba(251, 191, 36, 0.8)' : 'rgba(0, 240, 255, 0.75)'}`,
+            background: 'rgba(11, 14, 20, 0.82)',
+            color: activeSeat ? '#fbbf24' : '#e0f2fe',
+            fontFamily: 'system-ui, sans-serif',
+            fontSize: '13px',
+            fontWeight: 700,
+            cursor: 'pointer',
+            zIndex: 15,
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+          }}
+        >
+          <span
+            style={{
+              padding: '1px 6px',
+              borderRadius: '4px',
+              background: activeSeat ? 'rgba(251, 191, 36, 0.2)' : 'rgba(0, 240, 255, 0.2)',
+              fontSize: '11px',
+            }}
+          >
+            E
+          </span>
+          {activeSeat ? 'Se lever' : `S'asseoir · ${nearbySeat?.label ?? 'Siège'}`}
+        </button>
+      )}
+
+      {activeScene === 'collecte' && (
+        <MiniGame1HUD
+          hud={minigame1Hud}
+          disableShortcuts={shortcutsDisabled}
+          onStart={handleStartMiniGame1}
+        />
+      )}
+
+      {activeScene === 'tir' && (
+        <MiniGame2HUD
+          hud={minigame2Hud}
+          disableShortcuts={shortcutsDisabled}
+          activeSlot={rangeWeaponSlot}
+          slot1Weapon={slot1Weapon}
+          slot2Weapon={slot2Weapon}
+          onSelectSlot={setRangeWeaponSlot}
+          onStart={handleStartMiniGame2}
+        />
+      )}
+
+      {activeScene === 'shop' && (
+        <ShopHUD
+          economy={economy}
+          inspectedItemId={inspectedShopItemId}
+          isPinned={shopSelectedId !== null && shopHoveredId === null}
+          onBuy={handleBuyItem}
+          onEquip={handleEquipItem}
+          onCloseCard={() => setShopSelectedId(null)}
+        />
+      )}
+
+      {/* Fondu CSS très léger (180 ms max) aux couleurs du fond pour masquer le swap de scène */}
+      <div
+        aria-hidden="true"
+        style={{
+          position: 'absolute',
+          inset: 0,
+          background: '#0b0e14',
+          opacity: isFading ? 1 : 0,
+          transition: `opacity ${FADE_HALF_DURATION_MS}ms ease-in-out`,
+          pointerEvents: 'none',
+          zIndex: 20,
+        }}
+      />
+
+      <Canvas
+        dpr={[1, 1.5]} // Limite la résolution pour garder la fluidité sur T440s & mobile
+        camera={{ position: [0, 2.8, 17.7], fov: 60 }}
+        gl={{ toneMapping: ACESFilmicToneMapping, antialias: true }}
+        style={{ touchAction: 'none' }}
+      >
+        <XR store={store}>
+          <Lighting />
+          <HubEnvironment />
+
+          {activePlanet && (
+            <PlanetRegion
+              key={activePlanet.id}
+              planet={activePlanet}
+              playerRef={playerRef}
+              cooldownUntilRef={cooldownUntilRef}
+              onExit={() => navigateTo('hub')}
+              onReward={handlePlanetReward}
+            />
+          )}
+          {activeScene === 'collecte' && (
+            <MiniGame1
+              playerRef={playerRef}
+              cooldownUntilRef={cooldownUntilRef}
+              startSignal={minigame1StartSignal}
+              onHudUpdate={setMinigame1Hud}
+              onFinishRun={(runTime) => handleRecordScore('collecte', runTime)}
+              onRoundReward={handleAwardDelix}
+              onExit={() => navigateTo('hub')}
+            />
+          )}
+
+          {activeScene === 'tir' && (
+            <MiniGame2
+              playerRef={playerRef}
+              cooldownUntilRef={cooldownUntilRef}
+              startSignal={minigame2StartSignal}
+              activeWeapon={activeRangeWeapon ?? slot1Weapon}
+              onFireShot={() => setShotRecoilTrigger((n) => n + 1)}
+              onHudUpdate={setMinigame2Hud}
+              onFinishRun={(score) => handleRecordScore('tir', score)}
+              onRoundReward={handleAwardDelix}
+              onExit={() => navigateTo('hub')}
+            />
+          )}
+
+          {activeScene === 'shop' && (
+            <ShopRoom
+              playerRef={playerRef}
+              cooldownUntilRef={cooldownUntilRef}
+              economy={economy}
+              selectedItemId={shopSelectedId}
+              hoveredItemId={shopHoveredId}
+              onSelectItem={setShopSelectedId}
+              onHoverItem={setShopHoveredId}
+              onProximityItem={setShopNearbyId}
+              onExit={() => navigateTo('hub')}
+            />
+          )}
+
+          {activeScene === 'hub' && (
+            <>
+              <HubScene
+                connectionStatus={networkSnapshot.status}
+                playerCount={networkSnapshot.playerCount}
+                onSitFurniture={handleSitFurniture}
+              />
+              {PLANETS.map((planet) => (
+                <Portal
+                  key={planet.id}
+                  position={planet.gate}
+                  label={planet.name}
+                  subtitle={planet.region}
+                  color={planet.color}
+                  destination={planet.id}
+                  targetRef={playerRef}
+                  cooldownUntilRef={cooldownUntilRef}
+                  onEnter={() => navigateTo(planet.id)}
+                />
+              ))}
+              <Portal
+                position={HUB_PORTAL_SHOP_POS}
+                label="Boutique"
+                destination="shop"
+                color="#fbbf24"
+                targetRef={playerRef}
+                cooldownUntilRef={cooldownUntilRef}
+                onEnter={() => navigateTo('shop')}
+              />
+              <LeaderboardBoard position={HUB_LEADERBOARD_POS} leaderboards={mergedLeaderboards} />
+            </>
+          )}
+
+          <DroppedItems
+            items={networkSnapshot.droppedItems}
+            playerRef={playerRef}
+            localSessionId={networkSnapshot.sessionId}
+            onPickup={handlePickupItem}
+          />
+
+          <RemotePlayers
+            remotePlayersRef={remotePlayersRef}
+            roster={networkSnapshot.roster}
+            chatBubbles={activeBubbles}
+          />
+
+          <AvatarController
+            playerRef={playerRef}
+            joystickRef={joystickRef}
+            cameraYawRef={cameraYawRef}
+            isRunningRef={isRunningRef}
+            sprintToggled={sprintToggled}
+            isChatFocused={shortcutsDisabled}
+            chatBubble={localChatBubble}
+            emoteTrigger={emoteTrigger}
+            avatarId={activeAvatarId}
+            outfitId={economy.equipped.outfitId}
+            weaponId={economy.equipped.weaponId}
+            accessoryId={economy.equipped.accessoryId}
+            activeRangeWeaponId={activeRangeWeapon?.id ?? null}
+            recoilTrigger={shotRecoilTrigger}
+            color={playerColor}
+            roomBounds={
+              activePlanet
+                ? EARTH_BOUNDS
+                : activeScene === 'hub'
+                ? HUB_ROOM_BOUNDS
+                : activeScene === 'collecte'
+                  ? COLLECTE_ROOM_BOUNDS
+                  : activeScene === 'tir'
+                    ? TIR_ROOM_BOUNDS
+                    : activeScene === 'shop'
+                      ? SHOP_ROOM_BOUNDS
+                      : undefined
+            }
+            colliders={
+              activePlanet
+                ? activePlanet.id === 'terre' ? EARTH_COLLIDERS : ALIEN_COLLIDERS
+                : activeScene === 'hub'
+                ? HUB_COLLIDERS
+                : activeScene === 'collecte'
+                  ? COLLECTE_COLLIDERS
+                  : activeScene === 'tir'
+                    ? TIR_COLLIDERS
+                    : activeScene === 'shop'
+                      ? SHOP_COLLIDERS
+                      : undefined
+            }
+            seats={activeScene === 'hub' ? HUB_SEATS : undefined}
+            occupiedSeatIds={activeScene === 'hub' ? occupiedSeatIds : undefined}
+            activeSeat={activeScene === 'hub' ? activeSeat : null}
+            onRequestStand={handleStandUp}
+            onNearbySeatChange={setNearbySeat}
+            onMoveSample={handleMoveSample}
+          />
+          <CameraRig
+            targetRef={playerRef}
+            cameraYawRef={cameraYawRef}
+            snapRequestedRef={snapRequestedRef}
+            isRunningRef={isRunningRef}
+            roomBounds={
+              activePlanet
+                ? EARTH_CAMERA_BOUNDS
+                : activeScene === 'hub'
+                ? HUB_CAMERA_BOUNDS
+                : activeScene === 'collecte'
+                  ? COLLECTE_CAMERA_BOUNDS
+                  : activeScene === 'tir'
+                    ? TIR_CAMERA_BOUNDS
+                    : activeScene === 'shop'
+                      ? SHOP_CAMERA_BOUNDS
+                      : undefined
+            }
+            mode="tps"
+          />
+        </XR>
+      </Canvas>
+    </div>
+  )
+}

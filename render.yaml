@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: mama-server
+    runtime: node
+    plan: free
+    rootDir: server
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "24.13.0"
+
+  - type: web
+    name: mama-web
+    runtime: static
+    buildCommand: npm ci --include=dev && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: NODE_VERSION
+        value: "24.13.0"
+      - key: VITE_COLYSEUS_URL
+        sync: false

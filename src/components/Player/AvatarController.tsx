@@ -1,0 +1,389 @@
+import { useEffect, useRef, useState, type RefObject } from 'react'
+import { useFrame } from '@react-three/fiber'
+import { type Group } from 'three'
+import { AvatarModel, type AvatarAnim, type EmoteId } from './AvatarModel'
+import { ChatBubble } from './ChatBubble'
+import { getAvatarDef, type AvatarId } from '../../constants/avatars'
+import type { RangedWeaponId } from '../../procedural/weaponStats'
+import {
+  findNearestAvailableSeat,
+  PLAYER_COLLISION_RADIUS,
+  resolveHorizontalCollisions,
+  type AABBCollider,
+  type RoomBounds,
+  type SeatSpot,
+} from '../../scenes/Hub/hubLayout'
+
+export interface JoystickState {
+  x: number
+  y: number
+}
+
+export interface EmoteTrigger {
+  id: number
+  emote: EmoteId
+}
+
+export interface AvatarControllerProps {
+  playerRef: RefObject<Group | null>
+  joystickRef: RefObject<JoystickState>
+  cameraYawRef: RefObject<number>
+  isRunningRef: RefObject<boolean>
+  sprintToggled: boolean
+  isChatFocused?: boolean
+  chatBubble?: string | null
+  emoteTrigger?: EmoteTrigger | null
+  avatarId?: AvatarId
+  outfitId?: string
+  weaponId?: string
+  accessoryId?: string
+  activeRangeWeaponId?: RangedWeaponId | null
+  recoilTrigger?: number
+  color?: string
+  roomBounds?: RoomBounds
+  colliders?: readonly AABBCollider[]
+  seats?: readonly SeatSpot[]
+  occupiedSeatIds?: ReadonlySet<string>
+  activeSeat?: SeatSpot | null
+  onRequestStand?: () => void
+  onNearbySeatChange?: (seat: SeatSpot | null) => void
+  onMoveSample?: (x: number, z: number, rotY: number, anim: AvatarAnim, seatId: string) => void
+  walkSpeed?: number
+  runSpeed?: number
+  bounds?: number
+}
+
+const MOVE_KEYS = new Set([
+  'z',
+  'q',
+  's',
+  'd',
+  'w',
+  'a',
+  'arrowup',
+  'arrowdown',
+  'arrowleft',
+  'arrowright',
+])
+
+const EMOTE_DURATION_MS: Record<EmoteId, number> = {
+  wave: 2500,
+  cheer: 2600,
+  dance: 3500,
+}
+
+const SEAT_PROMPT_DISTANCE = 2.6
+
+// Déplacement PC (ZQSD / WASD / Flèches + Shift) + Mobile (joystick + toggle course) + Émotes + Collisions + Assise
+export function AvatarController({
+  playerRef,
+  joystickRef,
+  cameraYawRef,
+  isRunningRef,
+  sprintToggled,
+  isChatFocused = false,
+  chatBubble = null,
+  emoteTrigger = null,
+  avatarId,
+  outfitId = '',
+  weaponId = '',
+  accessoryId = '',
+  activeRangeWeaponId = null,
+  recoilTrigger = 0,
+  color = '#e2e8f0',
+  roomBounds,
+  colliders,
+  seats,
+  occupiedSeatIds,
+  activeSeat = null,
+  onRequestStand,
+  onNearbySeatChange,
+  onMoveSample,
+  walkSpeed = 4.5,
+  runSpeed = 8.0,
+  bounds = 45,
+}: AvatarControllerProps) {
+  const pressedKeysRef = useRef<Set<string>>(new Set())
+  const shiftHeldRef = useRef(false)
+  const sprintToggledRef = useRef(sprintToggled)
+  const chatFocusedRef = useRef(isChatFocused)
+  const animRef = useRef<AvatarAnim>('idle')
+  const activeEmoteRef = useRef<EmoteId | null>(null)
+  const emoteUntilRef = useRef(0)
+  const handledEmoteIdRef = useRef(0)
+  const activeSeatRef = useRef<SeatSpot | null>(activeSeat)
+  const nearbySeatIdRef = useRef<string | null>(null)
+  const seatCheckTimerRef = useRef(0)
+  const standingCooldownRef = useRef(0)
+  const [anim, setAnim] = useState<AvatarAnim>('idle')
+
+  useEffect(() => {
+    sprintToggledRef.current = sprintToggled
+  }, [sprintToggled])
+
+  useEffect(() => {
+    const prev = activeSeatRef.current
+    activeSeatRef.current = activeSeat
+    if (activeSeat) {
+      activeEmoteRef.current = null
+      emoteUntilRef.current = 0
+      animRef.current = 'sit'
+      const player = playerRef.current
+      if (player) {
+        player.position.set(activeSeat.x, activeSeat.y, activeSeat.z)
+        player.rotation.y = activeSeat.yaw
+      }
+      if (nearbySeatIdRef.current !== null) {
+        nearbySeatIdRef.current = null
+        onNearbySeatChange?.(null)
+      }
+    } else if (prev) {
+      standingCooldownRef.current = performance.now() + 260
+      animRef.current = 'idle'
+    }
+  }, [activeSeat, onNearbySeatChange, playerRef])
+
+  useEffect(() => {
+    chatFocusedRef.current = isChatFocused
+    if (isChatFocused) {
+      pressedKeysRef.current.clear()
+      shiftHeldRef.current = false
+    }
+  }, [isChatFocused])
+
+  // Déclenchement d'une émote rapide avec retour automatique vers 'idle' (ignorée si assis)
+  useEffect(() => {
+    if (!emoteTrigger || emoteTrigger.id === handledEmoteIdRef.current) return
+    handledEmoteIdRef.current = emoteTrigger.id
+    if (activeSeatRef.current) return
+    activeEmoteRef.current = emoteTrigger.emote
+    emoteUntilRef.current = performance.now() + EMOTE_DURATION_MS[emoteTrigger.emote]
+    animRef.current = emoteTrigger.emote
+    setAnim(emoteTrigger.emote)
+  }, [emoteTrigger])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (chatFocusedRef.current) return
+      if (
+        event.target instanceof HTMLInputElement ||
+        event.target instanceof HTMLTextAreaElement ||
+        event.target instanceof HTMLSelectElement
+      ) {
+        return
+      }
+      if (event.key === 'Shift') {
+        shiftHeldRef.current = true
+        return
+      }
+      const key = event.key.toLowerCase()
+      if (!MOVE_KEYS.has(key)) return
+      pressedKeysRef.current.add(key)
+    }
+
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key === 'Shift') {
+        shiftHeldRef.current = false
+        return
+      }
+      pressedKeysRef.current.delete(event.key.toLowerCase())
+    }
+
+    const onBlur = () => {
+      pressedKeysRef.current.clear()
+      shiftHeldRef.current = false
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('blur', onBlur)
+
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('blur', onBlur)
+    }
+  }, [])
+
+  useFrame((_state, delta) => {
+    const player = playerRef.current
+    if (!player) return
+
+    const dt = Math.min(delta, 0.05)
+    const keys = pressedKeysRef.current
+    const joystick = joystickRef.current
+
+    let inputRight = 0
+    let inputForward = 0
+
+    if (!chatFocusedRef.current) {
+      inputRight = joystick.x
+      inputForward = -joystick.y
+
+      if (keys.has('q') || keys.has('a') || keys.has('arrowleft')) inputRight -= 1
+      if (keys.has('d') || keys.has('arrowright')) inputRight += 1
+      if (keys.has('z') || keys.has('w') || keys.has('arrowup')) inputForward += 1
+      if (keys.has('s') || keys.has('arrowdown')) inputForward -= 1
+    }
+
+    const inputLenSq = inputRight * inputRight + inputForward * inputForward
+    const isMoving = inputLenSq >= 0.01
+
+    // État assis : verrouille la marche jusqu'à ce que le joueur se lève (ou touche une direction)
+    const currentSeat = activeSeatRef.current
+    if (currentSeat) {
+      isRunningRef.current = false
+      player.position.set(currentSeat.x, currentSeat.y, currentSeat.z)
+      player.rotation.y = currentSeat.yaw
+      if (isMoving && onRequestStand) {
+        onRequestStand()
+        return
+      }
+      if (animRef.current !== 'sit') {
+        animRef.current = 'sit'
+        setAnim('sit')
+      }
+      if (onMoveSample) {
+        onMoveSample(player.position.x, player.position.z, player.rotation.y, 'sit', currentSeat.id)
+      }
+      return
+    }
+
+    // Détection légère du siège libre le plus proche pour le prompt [E] S'asseoir
+    if (seats && seats.length > 0 && onNearbySeatChange) {
+      seatCheckTimerRef.current += dt
+      if (seatCheckTimerRef.current >= 0.12) {
+        seatCheckTimerRef.current = 0
+        const emptySet = occupiedSeatIds ?? EMPTY_SEAT_SET
+        const found = findNearestAvailableSeat(
+          player.position.x,
+          player.position.z,
+          seats,
+          emptySet,
+          SEAT_PROMPT_DISTANCE,
+        )
+        const nextId = found ? found.id : null
+        if (nextId !== nearbySeatIdRef.current) {
+          nearbySeatIdRef.current = nextId
+          onNearbySeatChange(found)
+        }
+      }
+    } else if (nearbySeatIdRef.current !== null) {
+      nearbySeatIdRef.current = null
+      onNearbySeatChange?.(null)
+    }
+
+    if (!isMoving || performance.now() < standingCooldownRef.current) {
+      isRunningRef.current = false
+
+      // Gestion de l'émote active et retour automatique vers 'idle'
+      const currentEmote = activeEmoteRef.current
+      if (currentEmote) {
+        if (performance.now() >= emoteUntilRef.current) {
+          activeEmoteRef.current = null
+          animRef.current = 'idle'
+          setAnim('idle')
+        } else if (animRef.current !== currentEmote) {
+          animRef.current = currentEmote
+          setAnim(currentEmote)
+        }
+      } else if (animRef.current !== 'idle') {
+        animRef.current = 'idle'
+        setAnim('idle')
+      }
+
+      if (onMoveSample) {
+        onMoveSample(player.position.x, player.position.z, player.rotation.y, animRef.current, '')
+      }
+      return
+    }
+
+    // Dès que le joueur marche/court, l'émote s'annule immédiatement
+    if (activeEmoteRef.current !== null) {
+      activeEmoteRef.current = null
+      emoteUntilRef.current = 0
+    }
+
+    let mag = Math.sqrt(inputLenSq)
+    if (mag > 1) {
+      const invLen = 1 / mag
+      inputRight *= invLen
+      inputForward *= invLen
+      mag = 1
+    }
+
+    const wantsRun = shiftHeldRef.current || sprintToggledRef.current
+    const activeSpeed = wantsRun ? runSpeed : walkSpeed
+
+    // Repère horizontal aligné sur la direction de la caméra (aucune allocation)
+    const camYaw = cameraYawRef.current
+    const forwardX = Math.sin(camYaw)
+    const forwardZ = Math.cos(camYaw)
+    const rightX = -forwardZ
+    const rightZ = forwardX
+
+    const moveX = rightX * inputRight + forwardX * inputForward
+    const moveZ = rightZ * inputRight + forwardZ * inputForward
+
+    const rawX = player.position.x + moveX * activeSpeed * dt
+    const rawZ = player.position.z + moveZ * activeSpeed * dt
+
+    if (roomBounds) {
+      const [rx, rz] = resolveHorizontalCollisions(
+        rawX,
+        rawZ,
+        PLAYER_COLLISION_RADIUS,
+        roomBounds,
+        colliders,
+      )
+      player.position.x = rx
+      player.position.z = rz
+    } else {
+      player.position.x = Math.max(-bounds, Math.min(bounds, rawX))
+      player.position.z = Math.max(-bounds, Math.min(bounds, rawZ))
+    }
+
+    // Orientation fluide vers la direction de déplacement
+    const targetYaw = Math.atan2(moveX, moveZ)
+    let angleDiff = targetYaw - player.rotation.y
+    while (angleDiff > Math.PI) angleDiff -= Math.PI * 2
+    while (angleDiff < -Math.PI) angleDiff += Math.PI * 2
+    player.rotation.y += angleDiff * Math.min(1, dt * 12)
+
+    const currentSpeed = mag * activeSpeed
+    const nextAnim: AvatarAnim =
+      currentSpeed <= 0.1 ? 'idle' : wantsRun && currentSpeed > walkSpeed * 0.6 ? 'run' : 'walk'
+    isRunningRef.current = nextAnim === 'run'
+
+    if (animRef.current !== nextAnim) {
+      animRef.current = nextAnim
+      setAnim(nextAnim)
+    }
+
+    if (onMoveSample) {
+      onMoveSample(player.position.x, player.position.z, player.rotation.y, nextAnim, '')
+    }
+  })
+
+  const effectiveAnim: AvatarAnim = activeSeat ? 'sit' : anim
+  const baseBubbleY = getAvatarDef(avatarId).labelHeight + 0.12
+  const bubbleY = effectiveAnim === 'sit' ? baseBubbleY - 0.34 : baseBubbleY
+
+  return (
+    <group ref={playerRef} name="avatar-controller" position={[0, 0, 12.2]} rotation={[0, Math.PI, 0]}>
+      <AvatarModel
+        anim={effectiveAnim}
+        avatarId={avatarId}
+        outfitId={outfitId}
+        weaponId={weaponId}
+        accessoryId={accessoryId}
+        activeRangeWeaponId={activeRangeWeaponId}
+        recoilTrigger={recoilTrigger}
+        color={color}
+      />
+      <ChatBubble text={chatBubble} color={color} yOffset={bubbleY} />
+    </group>
+  )
+}
+
+const EMPTY_SEAT_SET: ReadonlySet<string> = new Set<string>()

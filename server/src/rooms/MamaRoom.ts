@@ -1,0 +1,639 @@
+import { Room, type Client } from '@colyseus/core'
+import { DroppedItemState, MamaState, PlayerState } from '../schema/MamaState.js'
+
+interface JoinOptions {
+  nickname?: unknown
+  color?: unknown
+  avatarId?: unknown
+  outfitId?: unknown
+  weaponId?: unknown
+  accessoryId?: unknown
+  x?: unknown
+  z?: unknown
+  rotY?: unknown
+  anim?: unknown
+}
+
+interface MovePayload {
+  x?: unknown
+  z?: unknown
+  rotY?: unknown
+  anim?: unknown
+  seatId?: unknown
+}
+
+interface ProfilePayload {
+  nickname?: unknown
+  color?: unknown
+  avatarId?: unknown
+  outfitId?: unknown
+  weaponId?: unknown
+  accessoryId?: unknown
+}
+
+interface ScorePayload {
+  game?: unknown
+  value?: unknown
+  nickname?: unknown
+}
+
+interface ChatPayload {
+  text?: unknown
+}
+
+interface DropItemPayload {
+  itemId?: unknown
+  x?: unknown
+  z?: unknown
+}
+
+interface PickupItemPayload {
+  id?: unknown
+}
+
+interface TradeTargetPayload {
+  targetSessionId?: unknown
+}
+
+interface TradeIdPayload {
+  tradeId?: unknown
+}
+
+interface TradeUpdatePayload {
+  tradeId?: unknown
+  items?: unknown
+  delix?: unknown
+}
+
+interface ChatMessage {
+  sessionId: string
+  nickname: string
+  color: string
+  text: string
+  ts: number
+}
+
+interface TradeOffer {
+  items: string[]
+  delix: number
+  confirmed: boolean
+}
+
+interface TradeSession {
+  id: string
+  aId: string
+  bId: string
+  accepted: boolean
+  offers: Record<string, TradeOffer>
+}
+
+type GameId = 'collecte' | 'tir'
+
+interface LeaderboardEntry {
+  nickname: string
+  value: number
+  updatedAt: number
+}
+
+interface LeaderboardState {
+  collecte: LeaderboardEntry[]
+  tir: LeaderboardEntry[]
+}
+
+const WORLD_BOUNDS = 45
+const LEADERBOARD_LIMIT = 5
+const SCORE_COOLDOWN_MS = 2500
+const CHAT_MAX_LENGTH = 140
+const CHAT_HISTORY_LIMIT = 20
+const CHAT_COOLDOWN_MS = 600
+const MAX_DROPPED_ITEMS = 30
+const MAX_TRADE_ITEMS = 12
+const MAX_TRADE_DELIX = 100000
+
+const ALLOWED_AVATARS = new Set([
+  'mama_self',
+  'elf_male',
+  'elf_female',
+  'orc_male',
+  'orc_female',
+  'imp',
+  'puglin',
+])
+const ALLOWED_OUTFITS = new Set(['outfit_cyan_pulse', 'outfit_solar_gold', 'outfit_void_violet'])
+const ALLOWED_WEAPONS = new Set([
+  'weapon_neon_sword',
+  'weapon_energy_staff',
+  'weapon_cyber_katana',
+  'weapon_tactical_pistol',
+  'weapon_precision_crossbow',
+  'pistol_standard',
+  'crossbow_standard',
+])
+const ALLOWED_ACCESSORIES = new Set(['acc_cyber_visor', 'acc_golden_crown', 'acc_holo_wings'])
+const ALLOWED_ANIMS = new Set(['idle', 'walk', 'run', 'sit', 'wave', 'dance', 'cheer'])
+
+// Articles échangeables / déposables (skin_elf_male et armes standards gratuites exclus)
+const TRANSFERABLE_ITEMS = new Set([
+  'skin_elf_female',
+  'skin_puglin',
+  'skin_orc_male',
+  'skin_orc_female',
+  'skin_imp',
+  'outfit_cyan_pulse',
+  'outfit_solar_gold',
+  'outfit_void_violet',
+  'weapon_neon_sword',
+  'weapon_energy_staff',
+  'weapon_cyber_katana',
+  'weapon_tactical_pistol',
+  'weapon_precision_crossbow',
+  'acc_cyber_visor',
+  'acc_golden_crown',
+  'acc_holo_wings',
+])
+
+const PALETTE = [
+  '#38bdf8',
+  '#a78bfa',
+  '#f472b6',
+  '#34d399',
+  '#fbbf24',
+  '#fb7185',
+  '#22d3ee',
+  '#c084fc',
+]
+
+// Top 5 partagé en mémoire entre toutes les rooms
+const sharedLeaderboards: LeaderboardState = {
+  collecte: [],
+  tir: [],
+}
+
+const activeRooms = new Set<MamaRoom>()
+
+function recordSharedScore(game: GameId, nickname: string, value: number): boolean {
+  const cleanName = sanitizeNickname(nickname, 'Voyageur')
+  const rounded = game === 'collecte' ? Number(value.toFixed(2)) : Math.round(value)
+  const minAllowed = game === 'collecte' ? 0.8 : 1
+  const maxAllowed = game === 'collecte' ? 35 : 8500
+  if (!Number.isFinite(rounded) || rounded < minAllowed || rounded > maxAllowed) {
+    return false
+  }
+
+  const list = sharedLeaderboards[game]
+  const key = cleanName.toLowerCase()
+  const existingIdx = list.findIndex((e) => e.nickname.toLowerCase() === key)
+  if (existingIdx >= 0) {
+    const prev = list[existingIdx]
+    const isBetter = game === 'collecte' ? rounded < prev.value : rounded > prev.value
+    if (!isBetter) return false
+    list[existingIdx] = { nickname: cleanName, value: rounded, updatedAt: Date.now() }
+  } else {
+    list.push({ nickname: cleanName, value: rounded, updatedAt: Date.now() })
+  }
+
+  list.sort((a, b) => (game === 'collecte' ? a.value - b.value : b.value - a.value))
+  if (list.length > LEADERBOARD_LIMIT) {
+    list.length = LEADERBOARD_LIMIT
+  }
+  return true
+}
+
+function broadcastLeaderboardToAll(): void {
+  for (const room of activeRooms) {
+    room.broadcast('leaderboard', sharedLeaderboards)
+  }
+}
+
+function sanitizeNickname(value: unknown, fallback: string): string {
+  if (typeof value !== 'string') return fallback
+  const trimmed = value.trim().slice(0, 20)
+  return trimmed.length > 0 ? trimmed : fallback
+}
+
+function sanitizeColor(value: unknown, fallback: string): string {
+  if (typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value)) {
+    return value
+  }
+  return fallback
+}
+
+function sanitizeAnim(value: unknown): 'idle' | 'walk' | 'run' | 'sit' | 'wave' | 'dance' | 'cheer' {
+  if (typeof value === 'string' && ALLOWED_ANIMS.has(value)) {
+    return value as 'idle' | 'walk' | 'run' | 'sit' | 'wave' | 'dance' | 'cheer'
+  }
+  return 'idle'
+}
+
+function sanitizeSeatId(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  const cleaned = value.trim().slice(0, 32)
+  return /^[a-zA-Z0-9_-]*$/.test(cleaned) ? cleaned : ''
+}
+
+function sanitizeAvatarId(value: unknown): string {
+  if (typeof value === 'string' && ALLOWED_AVATARS.has(value)) {
+    return value
+  }
+  return 'elf_male'
+}
+
+function sanitizeAllowed(value: unknown, allowed: Set<string>): string {
+  if (typeof value === 'string' && allowed.has(value)) {
+    return value
+  }
+  return ''
+}
+
+function sanitizeChatText(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const cleaned = value.replace(/[\r\n\t]+/g, ' ').trim().slice(0, CHAT_MAX_LENGTH)
+  return cleaned.length > 0 ? cleaned : null
+}
+
+function sanitizeTradeItems(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  const unique = new Set<string>()
+  for (const id of value) {
+    if (typeof id === 'string' && TRANSFERABLE_ITEMS.has(id)) {
+      unique.add(id)
+      if (unique.size >= MAX_TRADE_ITEMS) break
+    }
+  }
+  return Array.from(unique)
+}
+
+function sanitizeTradeDelix(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 0
+  return Math.max(0, Math.min(MAX_TRADE_DELIX, Math.floor(value)))
+}
+
+function clampFinite(value: unknown, min: number, max: number, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback
+  return Math.max(min, Math.min(max, value))
+}
+
+let nextDropSeq = 1
+let nextTradeSeq = 1
+
+export class MamaRoom extends Room<MamaState> {
+  maxClients = 32
+  private chatHistory: ChatMessage[] = []
+  private lastChatAt = new Map<string, number>()
+  private lastScoreAt = new Map<string, number>()
+  private trades = new Map<string, TradeSession>()
+  private playerTrade = new Map<string, string>()
+
+  private findClientBySession(sessionId: string): Client | undefined {
+    return this.clients.find((c) => c.sessionId === sessionId)
+  }
+
+  private cancelTrade(tradeId: string, reason: string): void {
+    const trade = this.trades.get(tradeId)
+    if (!trade) return
+
+    this.trades.delete(tradeId)
+    this.playerTrade.delete(trade.aId)
+    this.playerTrade.delete(trade.bId)
+
+    const aClient = this.findClientBySession(trade.aId)
+    const bClient = this.findClientBySession(trade.bId)
+    aClient?.send('trade_cancelled', { tradeId, reason })
+    bClient?.send('trade_cancelled', { tradeId, reason })
+  }
+
+  private emitTradeState(trade: TradeSession): void {
+    const aClient = this.findClientBySession(trade.aId)
+    const bClient = this.findClientBySession(trade.bId)
+    const aState = this.state.players.get(trade.aId)
+    const bState = this.state.players.get(trade.bId)
+    if (!aClient || !bClient) {
+      this.cancelTrade(trade.id, 'disconnected')
+      return
+    }
+
+    aClient.send('trade_state', {
+      tradeId: trade.id,
+      partnerSessionId: trade.bId,
+      partnerNickname: bState?.nickname ?? 'Voyageur',
+      myOffer: trade.offers[trade.aId],
+      partnerOffer: trade.offers[trade.bId],
+    })
+    bClient.send('trade_state', {
+      tradeId: trade.id,
+      partnerSessionId: trade.aId,
+      partnerNickname: aState?.nickname ?? 'Voyageur',
+      myOffer: trade.offers[trade.bId],
+      partnerOffer: trade.offers[trade.aId],
+    })
+  }
+
+  onCreate(): void {
+    activeRooms.add(this)
+    this.setState(new MamaState())
+    // Patch ~15 Hz pour rester léger sur ThinkPad T440s et réseau local
+    this.setPatchRate(66)
+
+    this.onMessage('move', (client: Client, payload: MovePayload) => {
+      const player = this.state.players.get(client.sessionId)
+      if (!player || !payload || typeof payload !== 'object') return
+
+      player.x = clampFinite(payload.x, -WORLD_BOUNDS, WORLD_BOUNDS, player.x)
+      player.z = clampFinite(payload.z, -WORLD_BOUNDS, WORLD_BOUNDS, player.z)
+      if (typeof payload.rotY === 'number' && Number.isFinite(payload.rotY)) {
+        player.rotY = payload.rotY
+      }
+      if (payload.anim !== undefined) {
+        player.anim = sanitizeAnim(payload.anim)
+      }
+      if (payload.seatId !== undefined) {
+        const nextSeat = sanitizeSeatId(payload.seatId)
+        if (!nextSeat) {
+          player.seatId = ''
+        } else {
+          // Évite que deux joueurs s'empilent sur le même siège
+          let taken = false
+          this.state.players.forEach((other, otherId) => {
+            if (otherId !== client.sessionId && other.seatId === nextSeat) {
+              taken = true
+            }
+          })
+          if (!taken) {
+            player.seatId = nextSeat
+          }
+        }
+      }
+    })
+
+    this.onMessage('profile', (client: Client, payload: ProfilePayload) => {
+      const player = this.state.players.get(client.sessionId)
+      if (!player || !payload || typeof payload !== 'object') return
+
+      if (payload.nickname !== undefined) {
+        player.nickname = sanitizeNickname(payload.nickname, player.nickname)
+      }
+      if (payload.color !== undefined) {
+        player.color = sanitizeColor(payload.color, player.color)
+      }
+      if (payload.avatarId !== undefined) {
+        player.avatarId = sanitizeAvatarId(payload.avatarId)
+      }
+      if (payload.outfitId !== undefined) {
+        player.outfitId = sanitizeAllowed(payload.outfitId, ALLOWED_OUTFITS)
+      }
+      if (payload.weaponId !== undefined) {
+        player.weaponId = sanitizeAllowed(payload.weaponId, ALLOWED_WEAPONS)
+      }
+      if (payload.accessoryId !== undefined) {
+        player.accessoryId = sanitizeAllowed(payload.accessoryId, ALLOWED_ACCESSORIES)
+      }
+    })
+
+    this.onMessage('score', (client: Client, payload: ScorePayload) => {
+      if (!payload || typeof payload !== 'object') return
+      if (payload.game !== 'collecte' && payload.game !== 'tir') return
+      if (typeof payload.value !== 'number') return
+
+      const now = Date.now()
+      const lastScore = this.lastScoreAt.get(client.sessionId) ?? 0
+      if (now - lastScore < SCORE_COOLDOWN_MS) return
+      this.lastScoreAt.set(client.sessionId, now)
+
+      const player = this.state.players.get(client.sessionId)
+      const name = sanitizeNickname(payload.nickname, player?.nickname ?? 'Voyageur')
+      if (recordSharedScore(payload.game, name, payload.value)) {
+        broadcastLeaderboardToAll()
+      }
+    })
+
+    this.onMessage('chat', (client: Client, payload: ChatPayload) => {
+      if (!payload || typeof payload !== 'object') return
+      const text = sanitizeChatText(payload.text)
+      if (!text) return
+
+      const now = Date.now()
+      const last = this.lastChatAt.get(client.sessionId) ?? 0
+      if (now - last < CHAT_COOLDOWN_MS) return
+      this.lastChatAt.set(client.sessionId, now)
+
+      const player = this.state.players.get(client.sessionId)
+      const message: ChatMessage = {
+        sessionId: client.sessionId,
+        nickname: player?.nickname ?? 'Voyageur',
+        color: player?.color ?? '#38bdf8',
+        text,
+        ts: now,
+      }
+
+      this.chatHistory.push(message)
+      if (this.chatHistory.length > CHAT_HISTORY_LIMIT) {
+        this.chatHistory.shift()
+      }
+      this.broadcast('chat', message)
+    })
+
+    // Dépôt d'un objet au sol (anti-spam + limite de room + confirmation privée)
+    this.onMessage('drop_item', (client: Client, payload: DropItemPayload) => {
+      if (!payload || typeof payload !== 'object') return
+      if (typeof payload.itemId !== 'string' || !TRANSFERABLE_ITEMS.has(payload.itemId)) return
+      if (this.state.droppedItems.size >= MAX_DROPPED_ITEMS) {
+        client.send('drop_rejected', { itemId: payload.itemId, reason: 'room_full' })
+        return
+      }
+
+      const player = this.state.players.get(client.sessionId)
+      const drop = new DroppedItemState()
+      drop.id = `d_${Date.now().toString(36)}_${nextDropSeq++}`
+      drop.itemId = payload.itemId
+      drop.x = clampFinite(payload.x, -WORLD_BOUNDS, WORLD_BOUNDS, player?.x ?? 0)
+      drop.z = clampFinite(payload.z, -WORLD_BOUNDS, WORLD_BOUNDS, player?.z ?? 0)
+      drop.droppedBy = client.sessionId
+      drop.ts = Date.now()
+
+      this.state.droppedItems.set(drop.id, drop)
+      client.send('drop_accepted', { id: drop.id, itemId: drop.itemId })
+    })
+
+    // Ramassage atomique : suppression immédiate côté serveur avant confirmation privée (anti-duplication)
+    this.onMessage('pickup_item', (client: Client, payload: PickupItemPayload) => {
+      if (!payload || typeof payload !== 'object' || typeof payload.id !== 'string') return
+      const existing = this.state.droppedItems.get(payload.id)
+      if (!existing) return
+
+      const pickedId = existing.id
+      const pickedItemId = existing.itemId
+      this.state.droppedItems.delete(pickedId)
+      client.send('pickup_accepted', { id: pickedId, itemId: pickedItemId })
+    })
+
+    // Échanges P2P strictement privés (client.send ciblé uniquement entre les 2 joueurs)
+    this.onMessage('trade_request', (client: Client, payload: TradeTargetPayload) => {
+      if (!payload || typeof payload !== 'object' || typeof payload.targetSessionId !== 'string') {
+        return
+      }
+      const targetId = payload.targetSessionId
+      if (targetId === client.sessionId) return
+      if (this.playerTrade.has(client.sessionId) || this.playerTrade.has(targetId)) {
+        client.send('trade_error', { reason: 'busy' })
+        return
+      }
+
+      const targetClient = this.findClientBySession(targetId)
+      if (!targetClient) {
+        client.send('trade_error', { reason: 'not_found' })
+        return
+      }
+
+      const id = `t_${nextTradeSeq++}`
+      const session: TradeSession = {
+        id,
+        aId: client.sessionId,
+        bId: targetId,
+        accepted: false,
+        offers: {
+          [client.sessionId]: { items: [], delix: 0, confirmed: false },
+          [targetId]: { items: [], delix: 0, confirmed: false },
+        },
+      }
+      this.trades.set(id, session)
+      this.playerTrade.set(client.sessionId, id)
+      this.playerTrade.set(targetId, id)
+
+      const fromState = this.state.players.get(client.sessionId)
+      const targetState = this.state.players.get(targetId)
+
+      targetClient.send('trade_invite', {
+        tradeId: id,
+        fromSessionId: client.sessionId,
+        fromNickname: fromState?.nickname ?? 'Voyageur',
+      })
+      client.send('trade_waiting', {
+        tradeId: id,
+        partnerSessionId: targetId,
+        partnerNickname: targetState?.nickname ?? 'Voyageur',
+      })
+    })
+
+    this.onMessage('trade_accept', (client: Client, payload: TradeIdPayload) => {
+      if (!payload || typeof payload !== 'object' || typeof payload.tradeId !== 'string') return
+      const trade = this.trades.get(payload.tradeId)
+      if (!trade || trade.bId !== client.sessionId || trade.accepted) return
+
+      trade.accepted = true
+      this.emitTradeState(trade)
+    })
+
+    this.onMessage('trade_decline', (client: Client, payload: TradeIdPayload) => {
+      if (!payload || typeof payload !== 'object' || typeof payload.tradeId !== 'string') return
+      const trade = this.trades.get(payload.tradeId)
+      if (!trade || (trade.aId !== client.sessionId && trade.bId !== client.sessionId)) return
+      this.cancelTrade(trade.id, 'declined')
+    })
+
+    this.onMessage('trade_update', (client: Client, payload: TradeUpdatePayload) => {
+      if (!payload || typeof payload !== 'object' || typeof payload.tradeId !== 'string') return
+      const trade = this.trades.get(payload.tradeId)
+      if (!trade || !trade.accepted) return
+      if (trade.aId !== client.sessionId && trade.bId !== client.sessionId) return
+
+      const offer = trade.offers[client.sessionId]
+      offer.items = sanitizeTradeItems(payload.items)
+      offer.delix = sanitizeTradeDelix(payload.delix)
+      // Toute modification réinitialise les deux confirmations (anti-arnaque)
+      trade.offers[trade.aId].confirmed = false
+      trade.offers[trade.bId].confirmed = false
+      this.emitTradeState(trade)
+    })
+
+    this.onMessage('trade_confirm', (client: Client, payload: TradeIdPayload) => {
+      if (!payload || typeof payload !== 'object' || typeof payload.tradeId !== 'string') return
+      const trade = this.trades.get(payload.tradeId)
+      if (!trade || !trade.accepted) return
+      if (trade.aId !== client.sessionId && trade.bId !== client.sessionId) return
+
+      trade.offers[client.sessionId].confirmed = true
+      const offerA = trade.offers[trade.aId]
+      const offerB = trade.offers[trade.bId]
+
+      if (offerA.confirmed && offerB.confirmed) {
+        const aClient = this.findClientBySession(trade.aId)
+        const bClient = this.findClientBySession(trade.bId)
+        this.trades.delete(trade.id)
+        this.playerTrade.delete(trade.aId)
+        this.playerTrade.delete(trade.bId)
+
+        if (!aClient || !bClient) {
+          aClient?.send('trade_cancelled', { tradeId: trade.id, reason: 'disconnected' })
+          bClient?.send('trade_cancelled', { tradeId: trade.id, reason: 'disconnected' })
+          return
+        }
+
+        // Swap atomique transmis uniquement aux deux participants
+        aClient.send('trade_complete', {
+          tradeId: trade.id,
+          giveItems: offerA.items,
+          giveDelix: offerA.delix,
+          receiveItems: offerB.items,
+          receiveDelix: offerB.delix,
+        })
+        bClient.send('trade_complete', {
+          tradeId: trade.id,
+          giveItems: offerB.items,
+          giveDelix: offerB.delix,
+          receiveItems: offerA.items,
+          receiveDelix: offerA.delix,
+        })
+        return
+      }
+
+      this.emitTradeState(trade)
+    })
+
+    this.onMessage('trade_cancel', (client: Client, payload: TradeIdPayload) => {
+      if (!payload || typeof payload !== 'object' || typeof payload.tradeId !== 'string') return
+      const trade = this.trades.get(payload.tradeId)
+      if (!trade || (trade.aId !== client.sessionId && trade.bId !== client.sessionId)) return
+      this.cancelTrade(trade.id, 'cancelled')
+    })
+  }
+
+  onJoin(client: Client, options: JoinOptions = {}): void {
+    const player = new PlayerState()
+    const defaultColor = PALETTE[this.clients.length % PALETTE.length]
+    const defaultName = `Voyageur-${client.sessionId.slice(0, 3)}`
+
+    player.nickname = sanitizeNickname(options.nickname, defaultName)
+    player.color = sanitizeColor(options.color, defaultColor)
+    player.avatarId = sanitizeAvatarId(options.avatarId)
+    player.outfitId = sanitizeAllowed(options.outfitId, ALLOWED_OUTFITS)
+    player.weaponId = sanitizeAllowed(options.weaponId, ALLOWED_WEAPONS)
+    player.accessoryId = sanitizeAllowed(options.accessoryId, ALLOWED_ACCESSORIES)
+    player.x = clampFinite(options.x, -WORLD_BOUNDS, WORLD_BOUNDS, 0)
+    player.z = clampFinite(options.z, -WORLD_BOUNDS, WORLD_BOUNDS, 2)
+    if (typeof options.rotY === 'number' && Number.isFinite(options.rotY)) {
+      player.rotY = options.rotY
+    }
+    player.anim = sanitizeAnim(options.anim)
+
+    this.state.players.set(client.sessionId, player)
+    // Envoi ponctuel du Top 5 et des derniers messages de la room (hors tick de mouvement)
+    client.send('leaderboard', sharedLeaderboards)
+    client.send('chatHistory', this.chatHistory)
+  }
+
+  onLeave(client: Client): void {
+    this.state.players.delete(client.sessionId)
+    this.lastChatAt.delete(client.sessionId)
+    this.lastScoreAt.delete(client.sessionId)
+    const activeTradeId = this.playerTrade.get(client.sessionId)
+    if (activeTradeId) {
+      this.cancelTrade(activeTradeId, 'disconnected')
+    }
+  }
+
+  onDispose(): void {
+    activeRooms.delete(this)
+    this.trades.clear()
+    this.playerTrade.clear()
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "useDefineForClassFields": false,
+    "module": "CommonJS",
+    "moduleResolution": "Bundler",
+    "outDir": "./dist",
+    "rootDir": "./src",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true,
+    "paths": {
+      "@colyseus/core": ["./node_modules/@colyseus/core/build/index.d.ts"],
+      "@colyseus/ws-transport": ["./node_modules/@colyseus/ws-transport/build/index.d.ts"]
+    }
+  },
+  "include": ["src/**/*"]
+}
