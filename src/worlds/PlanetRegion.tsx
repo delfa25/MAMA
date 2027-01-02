@@ -55,7 +55,7 @@ export function PlanetRegion({
 
   return (
     <group name={`region-${planet.id}`}>
-      {isEarth ? <EarthLandscape /> : <PlanetLandscape variant={planet.id} />}
+      {planet.id === 'terre' ? <EarthLandscape /> : <PlanetLandscape variant={planet.id} />}
 
       {/* Panneau de bienvenue / orientation discret */}
       <group position={[0, 0, isEarth ? -12 : -13]} rotation={[0, Math.PI, 0]}>
