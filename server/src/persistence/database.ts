@@ -374,6 +374,34 @@ export async function changeWallet(playerId: string, amount: number, reason: str
   })
 }
 
+export async function resetVesperAccount(playerId: string, starterDelix: number): Promise<number> {
+  if (!Number.isSafeInteger(starterDelix) || starterDelix < 0) throw new Error('Montant invalide')
+  return transaction(async (client) => {
+    const current = await client.query<{ delix_balance: number }>(
+      'SELECT delix_balance FROM players WHERE id = $1 FOR UPDATE',
+      [playerId],
+    )
+    if (!current.rows[0]) throw new Error('Profil absent')
+
+    await client.query(
+      "DELETE FROM inventory_items WHERE player_id = $1 AND left(catalog_item_id, 5) <> 'skin_'",
+      [playerId],
+    )
+    await client.query(
+      "UPDATE players SET delix_balance = $2, equipment = '{}'::jsonb WHERE id = $1",
+      [playerId, starterDelix],
+    )
+    const delta = starterDelix - current.rows[0].delix_balance
+    if (delta !== 0) {
+      await client.query(
+        'INSERT INTO wallet_ledger (id, player_id, amount, reason) VALUES ($1, $2, $3, $4)',
+        [randomUUID(), playerId, delta, 'vesper_wipe'],
+      )
+    }
+    return starterDelix
+  })
+}
+
 export async function purchaseItem(playerId: string, itemId: string, price: number): Promise<number> {
   if (!Number.isSafeInteger(price) || price < 0) throw new Error('Prix invalide')
   return transaction(async (client) => {

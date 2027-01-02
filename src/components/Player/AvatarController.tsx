@@ -35,6 +35,7 @@ export interface AvatarControllerProps {
   movementPosture: MovementPosture
   onMovementPostureChange: (posture: MovementPosture) => void
   jumpTrigger: number
+  dodgeTrigger?: number
   isChatFocused?: boolean
   chatBubble?: string | null
   emoteTrigger?: EmoteTrigger | null
@@ -97,6 +98,7 @@ export function AvatarController({
   movementPosture,
   onMovementPostureChange,
   jumpTrigger,
+  dodgeTrigger = 0,
   isChatFocused = false,
   chatBubble = null,
   emoteTrigger = null,
@@ -136,6 +138,12 @@ export function AvatarController({
   const jumpVelocityRef = useRef(0)
   const jumpOffsetRef = useRef(0)
   const handledJumpTriggerRef = useRef(jumpTrigger)
+  const dodgeRequestedRef = useRef(false)
+  const dodgeRemainingRef = useRef(0)
+  const dodgeCooldownUntilRef = useRef(0)
+  const dodgeDirectionXRef = useRef(0)
+  const dodgeDirectionZRef = useRef(1)
+  const handledDodgeTriggerRef = useRef(dodgeTrigger)
   const [anim, setAnim] = useState<AvatarAnim>('idle')
 
   useEffect(() => {
@@ -148,6 +156,12 @@ export function AvatarController({
     if (chatFocusedRef.current) return
     jumpRequestedRef.current = true
   }, [jumpTrigger])
+
+  useEffect(() => {
+    if (dodgeTrigger === handledDodgeTriggerRef.current) return
+    handledDodgeTriggerRef.current = dodgeTrigger
+    dodgeRequestedRef.current = true
+  }, [dodgeTrigger])
 
   useEffect(() => {
     const prev = activeSeatRef.current
@@ -213,7 +227,7 @@ export function AvatarController({
         onMovementPostureChange(movementPosture === target ? 'stand' : target)
         return
       }
-      if (key === 'j') {
+      if (key === 'j' || event.code === 'Space') {
         if (event.repeat) return
         event.preventDefault()
         jumpRequestedRef.current = true
@@ -270,11 +284,39 @@ export function AvatarController({
 
     const inputLenSq = inputRight * inputRight + inputForward * inputForward
     const isMoving = inputLenSq >= 0.01
+    const now = performance.now()
+    if (dodgeRequestedRef.current) {
+      dodgeRequestedRef.current = false
+      if (now >= dodgeCooldownUntilRef.current && movementPosture !== 'crawl') {
+        const camYaw = cameraYawRef.current
+        const forwardX = Math.sin(camYaw)
+        const forwardZ = Math.cos(camYaw)
+        const rightX = -forwardZ
+        const rightZ = forwardX
+        let dodgeX = rightX * inputRight + forwardX * inputForward
+        let dodgeZ = rightZ * inputRight + forwardZ * inputForward
+        const dodgeLength = Math.hypot(dodgeX, dodgeZ)
+        if (dodgeLength > 0.01) {
+          dodgeX /= dodgeLength
+          dodgeZ /= dodgeLength
+        } else {
+          dodgeX = forwardX
+          dodgeZ = forwardZ
+        }
+        dodgeDirectionXRef.current = dodgeX
+        dodgeDirectionZRef.current = dodgeZ
+        dodgeRemainingRef.current = 0.22
+        dodgeCooldownUntilRef.current = now + 1600
+      }
+    }
+    const isDodging = dodgeRemainingRef.current > 0
 
     // État assis : verrouille la marche jusqu'à ce que le joueur se lève (ou touche une direction)
     const currentSeat = activeSeatRef.current
     if (currentSeat) {
       jumpRequestedRef.current = false
+      dodgeRequestedRef.current = false
+      dodgeRemainingRef.current = 0
       jumpVelocityRef.current = 0
       jumpOffsetRef.current = 0
       isRunningRef.current = false
@@ -336,7 +378,7 @@ export function AvatarController({
       onNearbySeatChange?.(null)
     }
 
-    if (!isMoving || performance.now() < standingCooldownRef.current) {
+    if ((!isMoving && !isDodging) || performance.now() < standingCooldownRef.current) {
       isRunningRef.current = false
 
       // Gestion de l'émote active et retour automatique vers 'idle'
@@ -398,8 +440,16 @@ export function AvatarController({
     const moveX = rightX * inputRight + forwardX * inputForward
     const moveZ = rightZ * inputRight + forwardZ * inputForward
 
-    const rawX = player.position.x + moveX * activeSpeed * dt
-    const rawZ = player.position.z + moveZ * activeSpeed * dt
+    const dodgeStep = Math.min(dt, dodgeRemainingRef.current)
+    const rawX =
+      player.position.x +
+      moveX * activeSpeed * dt +
+      dodgeDirectionXRef.current * 12 * dodgeStep
+    const rawZ =
+      player.position.z +
+      moveZ * activeSpeed * dt +
+      dodgeDirectionZRef.current * 12 * dodgeStep
+    dodgeRemainingRef.current = Math.max(0, dodgeRemainingRef.current - dt)
 
     if (roomBounds) {
       const [rx, rz] = resolveHorizontalCollisions(
@@ -428,6 +478,8 @@ export function AvatarController({
     const nextAnim: AvatarAnim =
       jumpY > 0.02
         ? 'jump'
+        : isDodging
+          ? 'run'
         : movementPosture === 'crawl'
           ? 'crawl_move'
           : movementPosture === 'crouch'

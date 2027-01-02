@@ -5,6 +5,7 @@ import {
   grantAccountDelix,
   persistAccountAppearance,
   persistAccountNickname,
+  resetAccountAfterVesperWipe,
   resolveSessionFromToken,
 } from '../auth/emailAuth.js'
 
@@ -75,6 +76,13 @@ interface WalletRewardPayload {
 interface PvpAttackPayload {
   targetSessionId?: unknown
   weaponId?: unknown
+  attackType?: unknown
+  aimYaw?: unknown
+}
+
+interface PvpGuardPayload {
+  guarding?: unknown
+  aimYaw?: unknown
 }
 
 interface TradeTargetPayload {
@@ -154,12 +162,11 @@ const VESPER_RESPAWN_POINTS: ReadonlyArray<readonly [number, number]> = [
 ]
 
 const PVP_WEAPON_STATS: Record<string, { damage: number; range: number; cooldownMs: number }> = {
-  pistol_standard: { damage: 22, range: 64, cooldownMs: 260 },
-  crossbow_standard: { damage: 36, range: 76, cooldownMs: 490 },
   weapon_tactical_pistol: { damage: 30, range: 74, cooldownMs: 180 },
   weapon_precision_crossbow: { damage: 52, range: 98, cooldownMs: 360 },
   knife_standard: { damage: 40, range: 4.5, cooldownMs: 340 },
   weapon_combat_knife: { damage: 48, range: 4.8, cooldownMs: 260 },
+  fists: { damage: 16, range: 2.7, cooldownMs: 420 },
 }
 
 const ALLOWED_AVATARS = new Set([
@@ -388,6 +395,12 @@ export class MamaRoom extends Room<MamaState> {
   private lastScoreAt = new Map<string, number>()
   private lastRewardAt = new Map<string, number>()
   private lastAttackAt = new Map<string, number>()
+  private lastDodgeAt = new Map<string, number>()
+  private lightCombo = new Map<string, { at: number; count: number }>()
+  private dodgeUntil = new Map<string, number>()
+  private guarding = new Map<string, boolean>()
+  private guardStartedAt = new Map<string, number>()
+  private guardYaw = new Map<string, number>()
   private spawnShieldUntil = new Map<string, number>()
   private sessionDelix = new Map<string, number>()
   private trades = new Map<string, TradeSession>()
@@ -629,6 +642,26 @@ export class MamaRoom extends Room<MamaState> {
     })
 
     // Combat PvP strictement actif sur la planète de guerre Vesper
+    this.onMessage('pvp_guard', (client: Client, payload: PvpGuardPayload) => {
+      if (this.roomName !== 'vesper' || typeof payload?.guarding !== 'boolean') return
+      if (payload.guarding &&
+          (typeof payload.aimYaw !== 'number' || !Number.isFinite(payload.aimYaw))) return
+      this.guarding.set(client.sessionId, payload.guarding)
+      if (payload.guarding) {
+        this.guardStartedAt.set(client.sessionId, Date.now())
+        this.guardYaw.set(client.sessionId, payload.aimYaw as number)
+      }
+    })
+
+    this.onMessage('pvp_dodge', (client: Client) => {
+      if (this.roomName !== 'vesper') return
+      const now = Date.now()
+      const lastDodge = this.lastDodgeAt.get(client.sessionId) ?? 0
+      if (now - lastDodge < 1600) return
+      this.lastDodgeAt.set(client.sessionId, now)
+      this.dodgeUntil.set(client.sessionId, now + 360)
+    })
+
     this.onMessage('pvp_attack', (client: Client, payload: PvpAttackPayload) => {
       if (this.roomName !== 'vesper') return
       if (!payload || typeof payload !== 'object') return
@@ -638,13 +671,23 @@ export class MamaRoom extends Room<MamaState> {
       const victim = this.state.players.get(payload.targetSessionId)
       if (!attacker || !victim || payload.targetSessionId === client.sessionId) return
       if (!attacker.alive || !victim.alive) return
+      if (Date.now() < (this.dodgeUntil.get(payload.targetSessionId) ?? 0)) return
 
       const weapon = PVP_WEAPON_STATS[payload.weaponId]
       if (!weapon) return
+      if (
+        (payload.weaponId === 'weapon_tactical_pistol' ||
+          payload.weaponId === 'weapon_precision_crossbow' ||
+          payload.weaponId === 'weapon_combat_knife') &&
+        attacker.weaponId !== payload.weaponId
+      ) return
+      if (payload.attackType !== 'light' && payload.attackType !== 'heavy') return
 
       const now = Date.now()
       const lastAtk = this.lastAttackAt.get(client.sessionId) ?? 0
-      if (now - lastAtk < weapon.cooldownMs) return
+      const heavy = payload.attackType === 'heavy'
+      const cooldown = heavy ? Math.round(weapon.cooldownMs * 1.8) : weapon.cooldownMs
+      if (now - lastAtk < cooldown) return
       this.lastAttackAt.set(client.sessionId, now)
 
       // Bouclier de réapparition de 3 secondes
@@ -653,10 +696,50 @@ export class MamaRoom extends Room<MamaState> {
 
       const dx = victim.x - attacker.x
       const dz = victim.z - attacker.z
-      const maxRange = weapon.range + 2.5
+      const maxRange = (heavy ? weapon.range * 0.88 : weapon.range) + 2.5
       if (dx * dx + dz * dz > maxRange * maxRange) return
+      const isRanged = payload.weaponId === 'weapon_tactical_pistol' ||
+        payload.weaponId === 'weapon_precision_crossbow'
+      if (isRanged) {
+        if (typeof payload.aimYaw !== 'number' || !Number.isFinite(payload.aimYaw)) return
+        let aimError = Math.atan2(dx, dz) - payload.aimYaw
+        while (aimError > Math.PI) aimError -= Math.PI * 2
+        while (aimError < -Math.PI) aimError += Math.PI * 2
+        const distance = Math.sqrt(dx * dx + dz * dz)
+        const aimTolerance = Math.min(1, Math.atan2(5.8, Math.max(3, distance)) + 0.12)
+        if (Math.abs(aimError) > aimTolerance) return
+      }
 
-      const nextHp = Math.max(0, victim.hp - weapon.damage)
+      let comboCount = 0
+      if (!heavy) {
+        const previousCombo = this.lightCombo.get(client.sessionId)
+        comboCount = previousCombo && now - previousCombo.at <= 900 ? previousCombo.count + 1 : 1
+        if (comboCount >= 3) {
+          comboCount = 0
+          client.send('pvp_combo', { count: 3 })
+        }
+        this.lightCombo.set(client.sessionId, { at: now, count: comboCount })
+      } else {
+        this.lightCombo.delete(client.sessionId)
+      }
+      let damage = heavy ? Math.round(weapon.damage * 1.65) : weapon.damage
+      if (comboCount === 0 && !heavy) damage = Math.round(damage * 1.35)
+      const victimYawToAttacker = Math.atan2(-dx, -dz)
+      let guardAngle = victimYawToAttacker - (this.guardYaw.get(payload.targetSessionId) ?? victim.rotY)
+      while (guardAngle > Math.PI) guardAngle -= Math.PI * 2
+      while (guardAngle < -Math.PI) guardAngle += Math.PI * 2
+      if (this.guarding.get(payload.targetSessionId) && Math.abs(guardAngle) < 1.05) {
+        const parried = now - (this.guardStartedAt.get(payload.targetSessionId) ?? 0) < 260
+        if (parried) {
+          this.findClientBySession(payload.targetSessionId)?.send('pvp_blocked', { parried: true })
+          client.send('pvp_blocked', { parried: false })
+          return
+        }
+        damage = Math.max(1, Math.ceil(damage * 0.28))
+        this.findClientBySession(payload.targetSessionId)?.send('pvp_blocked', { parried: false })
+      }
+
+      const nextHp = Math.max(0, victim.hp - damage)
       victim.hp = nextHp
 
       const victimClient = this.findClientBySession(payload.targetSessionId)
@@ -664,7 +747,7 @@ export class MamaRoom extends Room<MamaState> {
       if (nextHp > 0) {
         victimClient?.send('pvp_damaged', {
           hp: nextHp,
-          damage: weapon.damage,
+          damage,
           attackerNickname: attacker.nickname,
         })
         return
@@ -702,8 +785,7 @@ export class MamaRoom extends Room<MamaState> {
         return
       }
 
-      // 3e mort : le corps se décompose en pièces de Delix ramassables par les autres joueurs,
-      // et la victime perd tout sauf de quoi acheter l'arme la plus basique (50 DLX).
+      // 3e mort : les Delix tombent en pièces; les skins restent, l'équipement non cosmétique est perdu.
       const dropX = victim.x
       const dropZ = victim.z
       const victimBalance = Math.max(0, this.sessionDelix.get(payload.targetSessionId) ?? 0)
@@ -733,6 +815,10 @@ export class MamaRoom extends Room<MamaState> {
       }
 
       // Réinitialisation complète côté serveur (seuls les Delix sont tombés au sol)
+      const accountId = this.sessionAccounts.get(payload.targetSessionId)
+      if (!accountId) return
+      const victimSessionId = payload.targetSessionId
+      const killerNickname = attacker.nickname
       this.sessionDelix.set(payload.targetSessionId, VESPER_WIPE_DELIX)
       victim.hp = 100
       victim.deaths = 0
@@ -757,11 +843,14 @@ export class MamaRoom extends Room<MamaState> {
         coinCount,
         totalBounty,
       })
-      victimClient?.send('pvp_wipe', {
-        newDelix: VESPER_WIPE_DELIX,
-        killerNickname: attacker.nickname,
+      void resetAccountAfterVesperWipe(accountId, VESPER_WIPE_DELIX).then((newDelix) => {
+        if (!this.state.players.has(victimSessionId)) return
+        this.sessionDelix.set(victimSessionId, newDelix)
+        victimClient?.send('pvp_wipe', { newDelix, killerNickname })
+        victimClient?.send('wallet_update', { delix: newDelix })
+      }).catch((error: unknown) => {
+        console.error('[economy] Réinitialisation Vesper impossible', error)
       })
-      victimClient?.send('wallet_update', { delix: VESPER_WIPE_DELIX })
     })
 
     // Ramassage atomique d'une pièce de Delix sur Vesper (anti-duplication)
@@ -988,6 +1077,12 @@ export class MamaRoom extends Room<MamaState> {
     this.lastScoreAt.delete(client.sessionId)
     this.lastRewardAt.delete(client.sessionId)
     this.lastAttackAt.delete(client.sessionId)
+    this.lastDodgeAt.delete(client.sessionId)
+    this.lightCombo.delete(client.sessionId)
+    this.dodgeUntil.delete(client.sessionId)
+    this.guarding.delete(client.sessionId)
+    this.guardStartedAt.delete(client.sessionId)
+    this.guardYaw.delete(client.sessionId)
     this.spawnShieldUntil.delete(client.sessionId)
     this.sessionDelix.delete(client.sessionId)
     const activeTradeId = this.playerTrade.get(client.sessionId)

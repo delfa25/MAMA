@@ -83,6 +83,7 @@ import {
   playCrossbowShot,
   playKnifeSlash,
   playPistolShot,
+  playPunchSwing,
   playPortal,
   setSfxMuted,
 } from './utils/sfx'
@@ -272,7 +273,7 @@ export default function App() {
     createInitialMg2HudState(),
   )
   const [minigame2StartSignal, setMinigame2StartSignal] = useState(0)
-  const [rangeWeaponSlot, setRangeWeaponSlot] = useState<1 | 2 | 3>(1)
+  const [rangeWeaponSlot, setRangeWeaponSlot] = useState<1 | 2 | 3 | 4>(1)
   const [shotRecoilTrigger, setShotRecoilTrigger] = useState(0)
   const [earthZone, setEarthZone] = useState<'explore' | 'collecte' | 'tir'>('explore')
   const earthZoneRef = useRef<'explore' | 'collecte' | 'tir'>('explore')
@@ -282,10 +283,14 @@ export default function App() {
   const [vesperDeaths, setVesperDeaths] = useState(0)
   const [vesperKills, setVesperKills] = useState(0)
   const [vesperShieldActive, setVesperShieldActive] = useState(false)
+  const [vesperGuarding, setVesperGuarding] = useState(false)
+  const [vesperDodgeTrigger, setVesperDodgeTrigger] = useState(0)
   const [vesperKillFeed, setVesperKillFeed] = useState<VesperKillFeedEntry[]>([])
   const [vesperBanner, setVesperBanner] = useState<string | null>(null)
   const [vesperTracer, setVesperTracer] = useState<VesperTracerEvent | null>(null)
   const [vesperBurst, setVesperBurst] = useState<VesperBurstEvent | null>(null)
+  const vesperLightFireRef = useRef<(() => void) | null>(null)
+  const vesperHeavyFireRef = useRef<(() => void) | null>(null)
   const vesperKillSeqRef = useRef(1)
   const vesperTracerSeqRef = useRef(1)
   const vesperBurstSeqRef = useRef(1)
@@ -316,7 +321,9 @@ export default function App() {
       ? slot1Weapon
       : rangeWeaponSlot === 2
         ? slot2Weapon
-        : slot3Weapon
+        : rangeWeaponSlot === 3
+          ? slot3Weapon
+          : null
     : null
 
   const activeSceneRef = useRef<SceneId>('hub')
@@ -528,9 +535,14 @@ export default function App() {
           const savedName = saveNickname(profile.nickname)
           setNickname(savedName)
           setEconomy((prev) => {
+            const ownedSet = new Set(prev.ownedIds)
+            for (const entry of profile.inventory) {
+              if (getShopItem(entry.itemId)) ownedSet.add(entry.itemId)
+            }
             const next: EconomyState = {
               ...prev,
               delix: profile.delix,
+              ownedIds: Array.from(ownedSet),
             }
             saveEconomyState(next)
             return next
@@ -601,6 +613,12 @@ export default function App() {
           setVesperHp(Math.max(0, Math.min(100, Math.round(ev.hp))))
           showVesperBanner(`Touché par ${ev.attackerNickname} (-${ev.damage} PV)`, 1400)
         },
+        onPvpBlocked: ({ parried }) => {
+          showVesperBanner(parried ? 'PARADE !' : 'Garde', 900)
+        },
+        onPvpCombo: (count) => {
+          showVesperBanner(`COMBO x${count} !`, 950)
+        },
         onPvpKill: (ev) => {
           const id = vesperKillSeqRef.current++
           const text = ev.eliminated
@@ -637,6 +655,8 @@ export default function App() {
           setVesperHp(100)
           setVesperDeaths(0)
           setVesperKills(0)
+          setRangeWeaponSlot(3)
+          setVesperGuarding(false)
           setVesperShieldActive(false)
           showToast(`3e mort ! Tout perdu · ${ev.newDelix} DLX laissés pour recommencer`)
           navigateToRef.current?.('hub')
@@ -684,10 +704,19 @@ export default function App() {
         setIsAuthPersistent(result.persistent)
         setAuthToken(token)
         networkClientRef.current?.setAuthToken(token)
+        const accountItems = new Set(result.account.inventory.map((entry) => entry.itemId))
         const savedName = saveNickname(result.account.nickname)
         setNickname(savedName)
         setEconomy((prev) => {
-          const next: EconomyState = { ...prev, delix: result.account.delix }
+          const ownedSet = new Set(prev.ownedIds)
+          for (const itemId of accountItems) {
+            if (getShopItem(itemId)) ownedSet.add(itemId)
+          }
+          const next: EconomyState = {
+            ...prev,
+            delix: result.account.delix,
+            ownedIds: Array.from(ownedSet),
+          }
           saveEconomyState(next)
           return next
         })
@@ -934,6 +963,16 @@ export default function App() {
         setShopNearbyId(null)
       }
       if (scene === 'vesper') {
+        const weaponId = economy.equipped.weaponId
+        setRangeWeaponSlot(
+          weaponId === 'weapon_tactical_pistol'
+            ? 1
+            : weaponId === 'weapon_precision_crossbow'
+              ? 2
+              : weaponId === 'weapon_combat_knife'
+                ? 3
+                : 3,
+        )
         setVesperHp(100)
         setVesperDeaths(0)
         setVesperKills(0)
@@ -941,6 +980,7 @@ export default function App() {
         triggerVesperShield()
         showVesperBanner('Bouclier 3 s actif · 3 morts = perte totale', 2600)
       } else {
+        setVesperGuarding(false)
         setVesperShieldActive(false)
         setVesperBanner(null)
       }
@@ -952,7 +992,7 @@ export default function App() {
       isTransitioningRef.current = false
       transitionTimerRef.current = null
     }, FADE_HALF_DURATION_MS)
-  }, [showVesperBanner, triggerVesperShield])
+  }, [economy.equipped.weaponId, showVesperBanner, triggerVesperShield])
 
   useEffect(() => {
     navigateToRef.current = navigateTo
@@ -983,11 +1023,19 @@ export default function App() {
   }, [])
 
   const fireVesperFeedback = useCallback(
-    (toX: number, toY: number, toZ: number): boolean => {
-      const weapon =
-        rangeWeaponSlot === 1 ? slot1Weapon : rangeWeaponSlot === 2 ? slot2Weapon : slot3Weapon
+    (
+      toX: number,
+      toY: number,
+      toZ: number,
+      weapon: typeof slot1Weapon | null,
+      attackType: 'light' | 'heavy',
+    ): boolean => {
       const now = performance.now()
-      const cooldownMs = Math.max(120, Math.round(weapon.fireCooldownMs))
+      const baseCooldown = weapon?.fireCooldownMs ?? 420
+      const cooldownMs = Math.max(
+        120,
+        Math.round(baseCooldown * (attackType === 'heavy' ? 1.8 : 1)),
+      )
       if (now - vesperLastFireRef.current < cooldownMs) return false
       vesperLastFireRef.current = now
 
@@ -996,7 +1044,9 @@ export default function App() {
       const fromY = (player ? player.position.y : 0) + 1.32
       const fromZ = player ? player.position.z : 0
 
-      if (weapon.kind === 'knife') {
+      if (!weapon) {
+        playPunchSwing(attackType === 'heavy')
+      } else if (weapon.kind === 'knife') {
         playKnifeSlash()
       } else if (weapon.kind === 'crossbow') {
         playCrossbowShot(weapon.id === 'weapon_precision_crossbow')
@@ -1005,7 +1055,7 @@ export default function App() {
       }
 
       setShotRecoilTrigger((n) => n + 1)
-      if (weapon.kind !== 'knife') {
+      if (weapon && weapon.kind !== 'knife') {
         setVesperTracer({
           id: vesperTracerSeqRef.current++,
           fromX,
@@ -1019,29 +1069,123 @@ export default function App() {
       }
       return true
     },
-    [rangeWeaponSlot, slot1Weapon, slot2Weapon, slot3Weapon],
+    [],
   )
 
-  const handleVesperAttackPlayer = useCallback(
-    (targetSessionId: string) => {
+  const resolveVesperAttack = useCallback(
+    (attackType: 'light' | 'heavy') => {
+      if (attackType === 'heavy' && (rangeWeaponSlot === 1 || rangeWeaponSlot === 2)) {
+        return { weaponId: 'fists', weapon: null }
+      }
+      if (rangeWeaponSlot === 4) return { weaponId: 'fists', weapon: null }
+      if (rangeWeaponSlot === 3) {
+        const ownsCombatKnife = economy.ownedIds.includes('weapon_combat_knife')
+        return {
+          weaponId: ownsCombatKnife ? 'weapon_combat_knife' : 'knife_standard',
+          weapon: slot3Weapon,
+        }
+      }
+      if (rangeWeaponSlot === 1 && economy.ownedIds.includes('weapon_tactical_pistol')) {
+        return { weaponId: 'weapon_tactical_pistol', weapon: slot1Weapon }
+      }
+      if (rangeWeaponSlot === 2 && economy.ownedIds.includes('weapon_precision_crossbow')) {
+        return { weaponId: 'weapon_precision_crossbow', weapon: slot2Weapon }
+      }
+      return null
+    },
+    [economy.ownedIds, rangeWeaponSlot, slot1Weapon, slot2Weapon, slot3Weapon],
+  )
+
+  const getVesperAttackRange = useCallback(
+    (attackType: 'light' | 'heavy') => {
+      const attack = resolveVesperAttack(attackType)
+      return attack?.weapon?.pvpRange ?? (attack?.weaponId === 'fists' ? 2.7 : 0)
+    },
+    [resolveVesperAttack],
+  )
+
+  const handleVesperFireTarget = useCallback(
+    (
+      targetSessionId: string,
+      tx: number,
+      ty: number,
+      tz: number,
+      aimYaw: number,
+      attackType: 'light' | 'heavy',
+    ) => {
       if (activeSceneRef.current !== 'vesper') return
       const target = remotePlayersRef.current.get(targetSessionId)
-      if (!target || !target.alive) return
-      const weapon =
-        rangeWeaponSlot === 1 ? slot1Weapon : rangeWeaponSlot === 2 ? slot2Weapon : slot3Weapon
-      const ty = getVesperHeight(target.x, target.z) + 1.15
-      if (!fireVesperFeedback(target.x, ty, target.z)) return
-      networkClientRef.current?.sendPvpAttack(targetSessionId, weapon.id)
+      const attack = resolveVesperAttack(attackType)
+      if (!target || !target.alive || !attack) {
+        if (!attack) showToast('Arme verrouillée : achète-la dans la boutique')
+        return
+      }
+      if (!fireVesperFeedback(tx, ty, tz, attack.weapon, attackType)) return
+      networkClientRef.current?.sendPvpAttack(
+        targetSessionId,
+        attack.weaponId,
+        attackType,
+        aimYaw,
+      )
     },
-    [fireVesperFeedback, rangeWeaponSlot, slot1Weapon, slot2Weapon, slot3Weapon],
+    [fireVesperFeedback, resolveVesperAttack, showToast],
   )
 
   const handleVesperFireMiss = useCallback(
-    (tx: number, ty: number, tz: number) => {
+    (tx: number, ty: number, tz: number, attackType: 'light' | 'heavy') => {
       if (activeSceneRef.current !== 'vesper') return
-      fireVesperFeedback(tx, ty, tz)
+      const attack = resolveVesperAttack(attackType)
+      if (!attack) {
+        showToast('Arme verrouillée : achète-la dans la boutique')
+        return
+      }
+      fireVesperFeedback(tx, ty, tz, attack.weapon, attackType)
     },
-    [fireVesperFeedback],
+    [fireVesperFeedback, resolveVesperAttack, showToast],
+  )
+
+  const handleVesperPlayerClick = useCallback(() => {
+    vesperLightFireRef.current?.()
+  }, [])
+
+  const handleVesperGuard = useCallback((guarding: boolean) => {
+    setVesperGuarding(guarding)
+    networkClientRef.current?.setPvpGuard(guarding, cameraYawRef.current)
+  }, [])
+
+  const handleVesperDodge = useCallback(() => {
+    setVesperDodgeTrigger((trigger) => trigger + 1)
+    networkClientRef.current?.sendPvpDodge()
+  }, [])
+
+  const handleSelectVesperSlot = useCallback(
+    (slot: 1 | 2 | 3 | 4) => {
+      if (slot === 1 && !economy.ownedIds.includes('weapon_tactical_pistol')) {
+        showToast('Pistolet verrouillé · à acheter dans la boutique')
+        return
+      }
+      if (slot === 2 && !economy.ownedIds.includes('weapon_precision_crossbow')) {
+        showToast('Arbalète verrouillée · à acheter dans la boutique')
+        return
+      }
+      setRangeWeaponSlot(slot)
+      const weaponId =
+        slot === 1
+          ? 'weapon_tactical_pistol'
+          : slot === 2
+            ? 'weapon_precision_crossbow'
+            : slot === 3 && economy.ownedIds.includes('weapon_combat_knife')
+              ? 'weapon_combat_knife'
+              : ''
+      if (!weaponId || economy.equipped.weaponId === weaponId) return
+      setEconomy((prev) => {
+        const next = { ...prev, equipped: { ...prev.equipped, weaponId } }
+        saveEconomyState(next)
+        syncProfile(nicknameRef.current, next)
+        return next
+      })
+    },
+    [economy.equipped.weaponId, economy.ownedIds, showToast, syncProfile],
   )
 
   const handleVesperPickupCoin = useCallback((coinId: string) => {
@@ -1265,10 +1409,10 @@ export default function App() {
         <MiniGame2HUD
           hud={minigame2Hud}
           disableShortcuts={shortcutsDisabled}
-          activeSlot={rangeWeaponSlot === 3 ? 1 : rangeWeaponSlot}
+          activeSlot={rangeWeaponSlot === 2 ? 2 : 1}
           slot1Weapon={slot1Weapon}
           slot2Weapon={slot2Weapon}
-          onSelectSlot={setRangeWeaponSlot}
+          onSelectSlot={(slot) => setRangeWeaponSlot(slot)}
           onStart={handleStartMiniGame2}
         />
       )}
@@ -1283,10 +1427,18 @@ export default function App() {
           slot1Weapon={slot1Weapon}
           slot2Weapon={slot2Weapon}
           slot3Weapon={slot3Weapon}
+          ownedWeaponIds={economy.ownedIds}
           killFeed={vesperKillFeed}
           banner={vesperBanner}
+          isGuarding={vesperGuarding}
           disableShortcuts={shortcutsDisabled}
-          onSelectSlot={setRangeWeaponSlot}
+          touchControls={touchDevice}
+          onSelectSlot={handleSelectVesperSlot}
+          onLockedWeapon={() => showToast('Arme verrouillée · à acheter dans la boutique')}
+          onFire={() => vesperLightFireRef.current?.()}
+          onHeavyAttack={() => vesperHeavyFireRef.current?.()}
+          onGuardChange={handleVesperGuard}
+          onDodge={handleVesperDodge}
         />
       )}
 
@@ -1366,11 +1518,17 @@ export default function App() {
           {activeScene === 'vesper' && (
             <VesperWarzone
               playerRef={playerRef}
+              remotePlayersRef={remotePlayersRef}
               cooldownUntilRef={cooldownUntilRef}
               droppedCoins={networkSnapshot.droppedCoins}
               tracerEvent={vesperTracer}
               burstEvent={vesperBurst}
+              lightFireRef={vesperLightFireRef}
+              heavyFireRef={vesperHeavyFireRef}
+              lightRange={getVesperAttackRange('light')}
+              heavyRange={getVesperAttackRange('heavy')}
               onPickupCoin={handleVesperPickupCoin}
+              onFireTarget={handleVesperFireTarget}
               onFireMiss={handleVesperFireMiss}
               onExit={() => navigateTo('hub')}
             />
@@ -1480,7 +1638,7 @@ export default function App() {
             chatBubbles={activeBubbles}
             getGroundY={isVesperActive ? getVesperHeight : undefined}
             showCombatHud={isVesperActive}
-            onPlayerClick={isVesperActive ? handleVesperAttackPlayer : undefined}
+            onPlayerClick={isVesperActive ? handleVesperPlayerClick : undefined}
           />
 
           <AvatarController
@@ -1492,6 +1650,7 @@ export default function App() {
             movementPosture={movementPosture}
             onMovementPostureChange={setMovementPosture}
             jumpTrigger={jumpTrigger}
+            dodgeTrigger={vesperDodgeTrigger}
             isChatFocused={shortcutsDisabled}
             chatBubble={localChatBubble}
             emoteTrigger={emoteTrigger}

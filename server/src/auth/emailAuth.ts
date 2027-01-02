@@ -13,6 +13,7 @@ import {
   findAccountBySessionToken,
   isPersistenceActive,
   registerAccountRecord,
+  resetVesperAccount,
   revokeSessionRecord,
   savePlayerAppearance,
   savePlayerNickname,
@@ -361,6 +362,21 @@ export async function grantAccountDelix(playerId: string, amount: number, reason
   const account = memoryAccountsById.get(playerId)
   if (!account) throw new Error('Profil absent')
   account.delix += amount
+  return account.delix
+}
+
+export async function resetAccountAfterVesperWipe(playerId: string, starterDelix: number): Promise<number> {
+  if (!Number.isSafeInteger(starterDelix) || starterDelix < 0) {
+    throw new Error('Montant de Delix invalide')
+  }
+  if (isPersistenceActive()) {
+    return resetVesperAccount(playerId, starterDelix)
+  }
+  const account = memoryAccountsById.get(playerId)
+  if (!account) throw new Error('Profil absent')
+  account.delix = starterDelix
+  account.inventory = account.inventory.filter((item) => item.itemId.startsWith('skin_'))
+  account.equipment = {}
   return account.delix
 }
 

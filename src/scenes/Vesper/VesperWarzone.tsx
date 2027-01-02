@@ -1,9 +1,9 @@
-import { useEffect, useRef, type RefObject } from 'react'
-import { useFrame, type ThreeEvent } from '@react-three/fiber'
+import { useCallback, useEffect, useRef, type MutableRefObject, type RefObject } from 'react'
+import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import { Text } from '@react-three/drei'
-import { BackSide, Quaternion, Vector3, type Group, type Mesh } from 'three'
+import { Quaternion, Raycaster, Vector2, Vector3, type Group, type Mesh } from 'three'
 import { Portal } from '../../components/Scene/Portal'
-import type { DroppedCoinData } from '../../network/colyseusClient'
+import type { DroppedCoinData, RemotePlayerData } from '../../network/colyseusClient'
 import { VesperLandscape } from './VesperLandscape'
 import {
   getVesperHeight,
@@ -31,12 +31,25 @@ export interface VesperBurstEvent {
 
 export interface VesperWarzoneProps {
   playerRef: RefObject<Group | null>
+  remotePlayersRef: RefObject<Map<string, RemotePlayerData>>
   cooldownUntilRef: RefObject<number>
   droppedCoins: DroppedCoinData[]
   tracerEvent: VesperTracerEvent | null
   burstEvent: VesperBurstEvent | null
+  lightFireRef: MutableRefObject<(() => void) | null>
+  heavyFireRef: MutableRefObject<(() => void) | null>
+  lightRange: number
+  heavyRange: number
   onPickupCoin: (coinId: string) => void
-  onFireMiss: (targetX: number, targetY: number, targetZ: number) => void
+  onFireTarget: (
+    targetSessionId: string,
+    targetX: number,
+    targetY: number,
+    targetZ: number,
+    aimYaw: number,
+    attackType: 'light' | 'heavy',
+  ) => void
+  onFireMiss: (targetX: number, targetY: number, targetZ: number, attackType: 'light' | 'heavy') => void
   onExit: () => void
 }
 
@@ -50,6 +63,109 @@ const GRAVITY = 12
 const _up = new Vector3(0, 1, 0)
 const _dir = new Vector3()
 const _quat = new Quaternion()
+const _aimCenter = new Vector2(0, 0)
+
+function VesperAimController({
+  remotePlayersRef,
+  lightFireRef,
+  heavyFireRef,
+  lightRange,
+  heavyRange,
+  onFireTarget,
+  onFireMiss,
+}: Pick<
+  VesperWarzoneProps,
+  'remotePlayersRef' | 'lightFireRef' | 'heavyFireRef' | 'lightRange' | 'heavyRange' | 'onFireTarget' | 'onFireMiss'
+>) {
+  const camera = useThree((state) => state.camera)
+  const dom = useThree((state) => state.gl.domElement)
+  const raycasterRef = useRef(new Raycaster())
+  const targetRef = useRef(new Vector3())
+  const offsetRef = useRef(new Vector3())
+  const fire = useCallback((attackType: 'light' | 'heavy') => {
+    const range = attackType === 'heavy' ? heavyRange : lightRange
+    const raycaster = raycasterRef.current
+    raycaster.setFromCamera(_aimCenter, camera)
+    const direction = raycaster.ray.direction
+    const origin = raycaster.ray.origin
+    let bestDistance = range
+    let bestTarget: RemotePlayerData | null = null
+
+    remotePlayersRef.current.forEach((remote) => {
+      if (!remote.alive) return
+      targetRef.current.set(
+        remote.x,
+        getVesperHeight(remote.x, remote.z) + remote.jumpY + 1,
+        remote.z,
+      )
+      const offset = offsetRef.current.subVectors(targetRef.current, origin)
+      const along = offset.dot(direction)
+      if (along <= 0 || along > bestDistance) return
+      const perpendicularSq = offset.lengthSq() - along * along
+      if (perpendicularSq > 0.62 * 0.62) return
+      bestDistance = along
+      bestTarget = remote
+    })
+
+    const aimYaw = Math.atan2(direction.x, direction.z)
+    if (bestTarget) {
+      const target = bestTarget as RemotePlayerData
+      onFireTarget(
+        target.sessionId,
+        target.x,
+        getVesperHeight(target.x, target.z) + target.jumpY + 1,
+        target.z,
+        aimYaw,
+        attackType,
+      )
+      return
+    }
+
+    const miss = targetRef.current.copy(direction).multiplyScalar(range).add(origin)
+    onFireMiss(miss.x, miss.y, miss.z, attackType)
+  }, [camera, heavyRange, lightRange, onFireMiss, onFireTarget, remotePlayersRef])
+
+  useEffect(() => {
+    lightFireRef.current = () => fire('light')
+    heavyFireRef.current = () => fire('heavy')
+    return () => {
+      lightFireRef.current = null
+      heavyFireRef.current = null
+    }
+  }, [fire, heavyFireRef, lightFireRef])
+
+  useEffect(() => {
+    let pointerX = 0
+    let pointerY = 0
+    let pointerId: number | null = null
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.button !== 0 || event.target !== dom) return
+      pointerId = event.pointerId
+      pointerX = event.clientX
+      pointerY = event.clientY
+    }
+    const onPointerUp = (event: PointerEvent) => {
+      if (event.button !== 0 || event.pointerId !== pointerId) return
+      pointerId = null
+      if (Math.hypot(event.clientX - pointerX, event.clientY - pointerY) <= 6) {
+        lightFireRef.current?.()
+      }
+    }
+    const onPointerCancel = () => {
+      pointerId = null
+    }
+    dom.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('pointerup', onPointerUp)
+    window.addEventListener('pointercancel', onPointerCancel)
+    return () => {
+      dom.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('pointerup', onPointerUp)
+      window.removeEventListener('pointercancel', onPointerCancel)
+    }
+  }, [dom, lightFireRef])
+
+  return null
+}
 
 interface TracerSlot {
   life: number
@@ -333,14 +449,20 @@ function CoinBurstFX({ burstEvent }: { burstEvent: VesperBurstEvent | null }) {
   )
 }
 
-// Planète de guerre Vesper (PvP style Warzone, 3 morts = perte totale et chute des Delix ramassables)
+// Planète de guerre Vesper (3 morts = perte d'équipement, skins conservés et Delix au sol)
 export function VesperWarzone({
   playerRef,
+  remotePlayersRef,
   cooldownUntilRef,
   droppedCoins,
   tracerEvent,
   burstEvent,
+  lightFireRef,
+  heavyFireRef,
+  lightRange,
+  heavyRange,
   onPickupCoin,
+  onFireTarget,
   onFireMiss,
   onExit,
 }: VesperWarzoneProps) {
@@ -349,21 +471,18 @@ export function VesperWarzone({
   const portalY = getVesperHeight(VESPER_RETURN_PORTAL[0], VESPER_RETURN_PORTAL[2])
   const signY = getVesperHeight(VESPER_SIGN_POS[0], VESPER_SIGN_POS[2])
 
-  const handleSkyClick = (event: ThreeEvent<MouseEvent>) => {
-    // Ignore les vrais drags de caméra
-    if (event.delta > 6) return
-    onFireMiss(event.point.x, event.point.y, event.point.z)
-  }
-
   return (
     <group name="vesper-warzone">
+      <VesperAimController
+        remotePlayersRef={remotePlayersRef}
+        lightFireRef={lightFireRef}
+        heavyFireRef={heavyFireRef}
+        lightRange={lightRange}
+        heavyRange={heavyRange}
+        onFireTarget={onFireTarget}
+        onFireMiss={onFireMiss}
+      />
       <VesperLandscape />
-
-      {/* Dôme invisible pour capter les tirs libres / coups de couteau dans le décor */}
-      <mesh onClick={handleSkyClick}>
-        <sphereGeometry args={[155, 10, 8]} />
-        <meshBasicMaterial side={BackSide} transparent opacity={0} depthWrite={false} />
-      </mesh>
 
       {/* Pancarte placée sur le côté (non traversable via VESPER_COLLIDERS) */}
       <group position={[VESPER_SIGN_POS[0], signY, VESPER_SIGN_POS[2]]} rotation={[0, VESPER_SIGN_ROT_Y, 0]}>
@@ -383,7 +502,7 @@ export function VesperWarzone({
           VESPER · ZONE DE GUERRE
         </Text>
         <Text position={[0, 1.62, 0.09]} fontSize={0.165} color="#fed7aa" anchorX="center">
-          3 morts = retour Hub à 0 · seuls les Delix tombent
+          3 morts = Hub · équipement perdu · skins conservés
         </Text>
       </group>
 

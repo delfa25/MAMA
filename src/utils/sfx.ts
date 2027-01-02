@@ -132,6 +132,13 @@ export function playKnifeSlash(): void {
   playTone(ctx, 'triangle', 360, 120, 0.01, 0.08, 0.04)
 }
 
+export function playPunchSwing(heavy = false): void {
+  const ctx = getAudioContext()
+  if (!ctx) return
+  const duration = heavy ? 0.16 : 0.1
+  playTone(ctx, 'triangle', heavy ? 220 : 320, 70, 0, duration, heavy ? 0.08 : 0.055)
+}
+
 export function playCoinPickup(): void {
   const ctx = getAudioContext()
   if (!ctx) return

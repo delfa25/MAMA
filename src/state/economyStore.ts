@@ -247,9 +247,7 @@ export function applyTradeSwap(
 // Sanction 3e mort sur Vesper : perte de tout l'inventaire/équipement,
 // retour au Hub avec juste de quoi acheter l'arme la plus basique (pistolet/couteau).
 export function resetAfterVesperWipe(state: EconomyState, starterDelix = 50): EconomyState {
-  const keptSkins: string[] = state.ownedIds.filter(
-    (id) => id === 'skin_elf_male' || id === 'skin_mama_self',
-  )
+  const keptSkins = state.ownedIds.filter((id) => getShopItem(id)?.category === 'skin')
   if (!keptSkins.includes('skin_elf_male')) {
     keptSkins.unshift('skin_elf_male')
   }

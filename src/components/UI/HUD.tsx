@@ -877,7 +877,7 @@ export function HUD({
                 <strong style={{ color: '#f8fafc' }}>Déplacement &amp; Caméra :</strong> ZQSD / WASD
                 / Flèches sur PC (+ <em>Shift</em> ou bouton <em>Marche / Course</em> pour courir),
                 joystick tactile sur mobile. <em>C</em> pour s’accroupir, <em>X</em> pour ramper et{' '}
-                <em>J</em> pour sauter (impossible en rampant) ; sur mobile, utilise les boutons
+                <em>J</em> ou <em>Espace</em> pour sauter (impossible en rampant) ; sur mobile, utilise les boutons
                 d’action à côté du joystick. Glisse la souris ou le doigt sur l’écran pour orienter
                 la vue (gauche, droite, haut, bas).
               </div>
@@ -897,11 +897,15 @@ export function HUD({
               </div>
               <div>
                 <strong style={{ color: '#f97316' }}>Vesper · Zone de Guerre (PvP) :</strong>{' '}
-                immense champ de bataille vallonné (armes <em>1</em> Pistolet / <em>2</em> Arbalète
-                / <em>3</em> Couteau, clique un joueur pour attaquer). Après{' '}
-                <strong>3 morts</strong>, le joueur perd tout et retourne au Hub avec{' '}
-                <em>50 DLX</em> ; seuls ses <em>Delix</em> tombent au sol en pièces ramassables par
-                les autres.
+                immense champ de bataille vallonné : vise au réticule et clique pour tirer/attaquer,
+                même en mouvement ; <em>1</em> Pistolet et <em>2</em> Arbalète nécessitent un achat,
+                <em> 3</em> Couteau et <em>4</em> Mains nues sont toujours disponibles. <em>F</em>{' '}
+                donne un coup lourd, maintiens <em>R</em> pour bloquer/parrer et <em>V</em> pour
+                esquiver dans la direction du mouvement (<em>Alt</em> fonctionne aussi). Sur mobile,
+                utilise les boutons de combat. Courir (<em>Maj</em>) et sauter (<em>Espace</em>)
+                restent possibles pendant le combat. Après <strong>3 morts</strong>, le joueur perd
+                son équipement et ses objets non cosmétiques, garde ses skins, puis retourne au Hub
+                avec <em>50 DLX</em> ; seuls ses <em>Delix</em> tombent au sol.
               </div>
               <div>
                 <strong style={{ color: '#f8fafc' }}>Chat, Émotes &amp; Salon :</strong> appuie sur{' '}

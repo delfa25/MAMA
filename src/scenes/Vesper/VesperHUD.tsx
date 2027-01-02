@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, type PointerEvent as ReactPointerEvent } from 'react'
 import type { RangedWeaponStats } from '../../procedural/weaponStats'
 
 export interface VesperKillFeedEntry {
@@ -12,19 +12,27 @@ export interface VesperHUDProps {
   deaths: number
   kills: number
   shieldActive: boolean
-  activeSlot: 1 | 2 | 3
+  activeSlot: 1 | 2 | 3 | 4
   slot1Weapon: RangedWeaponStats
   slot2Weapon: RangedWeaponStats
   slot3Weapon: RangedWeaponStats
+  ownedWeaponIds: readonly string[]
   killFeed: VesperKillFeedEntry[]
   banner: string | null
+  isGuarding: boolean
   disableShortcuts: boolean
-  onSelectSlot: (slot: 1 | 2 | 3) => void
+  touchControls: boolean
+  onSelectSlot: (slot: 1 | 2 | 3 | 4) => void
+  onLockedWeapon: () => void
+  onFire: () => void
+  onHeavyAttack: () => void
+  onGuardChange: (guarding: boolean) => void
+  onDodge: () => void
 }
 
 const MAX_LIVES = 3
 
-// HUD minimal de guerre pour Vesper : Vie, 3 vies avant perte totale, Kills, Killfeed, Armes 1/2/3 et réticule
+// HUD minimal de guerre pour Vesper : santé, vies, killfeed, armes, réticule et commandes de combat
 export function VesperHUD({
   hp,
   deaths,
@@ -34,13 +42,20 @@ export function VesperHUD({
   slot1Weapon,
   slot2Weapon,
   slot3Weapon,
+  ownedWeaponIds,
   killFeed,
   banner,
+  isGuarding,
   disableShortcuts,
+  touchControls,
   onSelectSlot,
+  onLockedWeapon,
+  onFire,
+  onHeavyAttack,
+  onGuardChange,
+  onDodge,
 }: VesperHUDProps) {
   useEffect(() => {
-    if (disableShortcuts) return
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target
       if (
@@ -50,26 +65,58 @@ export function VesperHUD({
       ) {
         return
       }
+      if (event.key.toLowerCase() === 'r') {
+        if (!disableShortcuts && !event.repeat) onGuardChange(true)
+        return
+      }
+      if (disableShortcuts) return
       if (event.key === '1') {
-        onSelectSlot(1)
+        if (ownedWeaponIds.includes('weapon_tactical_pistol')) onSelectSlot(1)
+        else onLockedWeapon()
       } else if (event.key === '2') {
-        onSelectSlot(2)
+        if (ownedWeaponIds.includes('weapon_precision_crossbow')) onSelectSlot(2)
+        else onLockedWeapon()
       } else if (event.key === '3') {
         onSelectSlot(3)
+      } else if (event.key === '4') {
+        onSelectSlot(4)
+      } else if (event.key.toLowerCase() === 'f') {
+        onHeavyAttack()
+      } else if (event.key.toLowerCase() === 'v' || event.key === 'Alt') {
+        event.preventDefault()
+        onDodge()
       }
     }
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() === 'r') onGuardChange(false)
+    }
+    const onBlur = () => onGuardChange(false)
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [disableShortcuts, onSelectSlot])
+    window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('blur', onBlur)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('blur', onBlur)
+      onGuardChange(false)
+    }
+  }, [disableShortcuts, onDodge, onGuardChange, onHeavyAttack, onLockedWeapon, onSelectSlot, ownedWeaponIds])
 
   const livesLeft = Math.max(0, MAX_LIVES - deaths)
   const hpPct = Math.max(0, Math.min(100, hp))
   const hpColor = hpPct > 55 ? '#22c55e' : hpPct > 25 ? '#f59e0b' : '#ef4444'
 
-  const slots: ReadonlyArray<{ slot: 1 | 2 | 3; label: string; weapon: RangedWeaponStats }> = [
-    { slot: 1, label: '1', weapon: slot1Weapon },
-    { slot: 2, label: '2', weapon: slot2Weapon },
-    { slot: 3, label: '3', weapon: slot3Weapon },
+  const slots: ReadonlyArray<{
+    slot: 1 | 2 | 3 | 4
+    label: string
+    name: string
+    unlocked: boolean
+    weapon?: RangedWeaponStats
+  }> = [
+    { slot: 1, label: '1', name: slot1Weapon.name, unlocked: ownedWeaponIds.includes('weapon_tactical_pistol'), weapon: slot1Weapon },
+    { slot: 2, label: '2', name: slot2Weapon.name, unlocked: ownedWeaponIds.includes('weapon_precision_crossbow'), weapon: slot2Weapon },
+    { slot: 3, label: '3', name: slot3Weapon.name, unlocked: true, weapon: slot3Weapon },
+    { slot: 4, label: '4', name: 'Mains nues', unlocked: true },
   ]
 
   return (
@@ -229,7 +276,7 @@ export function VesperHUD({
         />
       </div>
 
-      {/* Sélecteur rapide d'armes : 1 Pistolet / 2 Arbalète / 3 Couteau */}
+      {/* Sélecteur rapide d'armes et d'attaques */}
       <div
         style={{
           position: 'absolute',
@@ -241,14 +288,16 @@ export function VesperHUD({
           pointerEvents: 'auto',
         }}
       >
-        {slots.map(({ slot, label, weapon }) => {
+        {slots.map(({ slot, label, name, unlocked }) => {
           const active = activeSlot === slot
           return (
             <button
               key={slot}
               type="button"
+              disabled={!unlocked}
               onClick={(event) => {
-                onSelectSlot(slot)
+                if (unlocked) onSelectSlot(slot)
+                else onLockedWeapon()
                 event.currentTarget.blur()
               }}
               style={{
@@ -257,14 +306,15 @@ export function VesperHUD({
                 gap: '6px',
                 padding: '6px 11px',
                 borderRadius: '8px',
-                border: `1px solid ${active ? '#f97316' : 'rgba(148, 163, 184, 0.35)'}`,
+                border: `1px solid ${active ? '#f97316' : unlocked ? 'rgba(148, 163, 184, 0.35)' : 'rgba(148, 163, 184, 0.18)'}`,
                 background: active ? 'rgba(249, 115, 22, 0.24)' : 'rgba(11, 14, 20, 0.8)',
-                color: active ? '#fed7aa' : '#cbd5e1',
+                color: !unlocked ? '#64748b' : active ? '#fed7aa' : '#cbd5e1',
                 fontSize: '12px',
                 fontWeight: 700,
-                cursor: 'pointer',
+                cursor: unlocked ? 'pointer' : 'not-allowed',
                 whiteSpace: 'nowrap',
               }}
+              title={unlocked ? name : `${name} · à acheter dans la boutique`}
             >
               <span
                 style={{
@@ -276,11 +326,94 @@ export function VesperHUD({
               >
                 {label}
               </span>
-              <span>{weapon.name}</span>
+              <span>{unlocked ? name : '🔒 Boutique'}</span>
             </button>
           )
         })}
       </div>
+
+      {touchControls && (
+        <div
+          role="group"
+          aria-label="Actions de combat Vesper"
+          style={{
+            position: 'absolute',
+            right: 16,
+            bottom: 112,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+            pointerEvents: 'auto',
+          }}
+        >
+          <CombatButton label="TIR" title="Tirer / attaque rapide" onClick={onFire} accent="#f97316" />
+          <CombatButton label="LOURD" title="Coup lourd (F)" onClick={onHeavyAttack} accent="#ef4444" />
+          <CombatButton
+            label={isGuarding ? 'GARDE' : 'GARDER'}
+            title="Maintenir pour bloquer ou parer (R)"
+            active={isGuarding}
+            accent="#38bdf8"
+            onPointerDown={(event) => {
+              event.preventDefault()
+              onGuardChange(true)
+            }}
+            onPointerUp={() => onGuardChange(false)}
+            onPointerCancel={() => onGuardChange(false)}
+            onPointerLeave={() => onGuardChange(false)}
+          />
+          <CombatButton label="ESQUIVE" title="Esquive directionnelle (V)" onClick={onDodge} accent="#a78bfa" />
+        </div>
+      )}
     </div>
+  )
+}
+
+function CombatButton({
+  label,
+  title,
+  accent,
+  active = false,
+  onClick,
+  onPointerDown,
+  onPointerUp,
+  onPointerCancel,
+  onPointerLeave,
+}: {
+  label: string
+  title: string
+  accent: string
+  active?: boolean
+  onClick?: () => void
+  onPointerDown?: (event: ReactPointerEvent<HTMLButtonElement>) => void
+  onPointerUp?: () => void
+  onPointerCancel?: () => void
+  onPointerLeave?: () => void
+}) {
+  return (
+    <button
+      type="button"
+      title={title}
+      aria-pressed={active}
+      onClick={onClick}
+      onPointerDown={onPointerDown}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerCancel}
+      onPointerLeave={onPointerLeave}
+      style={{
+        minWidth: 68,
+        minHeight: 44,
+        padding: '7px 10px',
+        borderRadius: 10,
+        border: `1px solid ${accent}`,
+        background: active ? `${accent}55` : 'rgba(11, 14, 20, 0.82)',
+        color: '#f8fafc',
+        fontSize: 10,
+        fontWeight: 800,
+        cursor: 'pointer',
+        touchAction: 'none',
+      }}
+    >
+      {label}
+    </button>
   )
 }

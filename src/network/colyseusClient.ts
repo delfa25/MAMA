@@ -70,6 +70,10 @@ export interface PvpDamagedEvent {
   attackerNickname: string
 }
 
+export interface PvpBlockedEvent {
+  parried: boolean
+}
+
 export interface PvpKillEvent {
   killerId: string
   killerNickname: string
@@ -194,6 +198,8 @@ export interface NetworkEventCallbacks {
   onTradeCancelled?: (data: { tradeId: string; reason: string }) => void
   onTradeError?: (data: { reason: string }) => void
   onPvpDamaged?: (data: PvpDamagedEvent) => void
+  onPvpBlocked?: (data: PvpBlockedEvent) => void
+  onPvpCombo?: (count: number) => void
   onPvpKill?: (data: PvpKillEvent) => void
   onPvpRespawn?: (data: PvpRespawnEvent) => void
   onPvpEliminated?: (data: PvpEliminatedEvent) => void
@@ -819,6 +825,18 @@ export class MamaNetworkClient {
       this.events.onPvpDamaged?.(payload)
     })
 
+    room.onMessage('pvp_blocked', (payload: PvpBlockedEvent) => {
+      if (gen !== this.generation || this.disposed) return
+      this.events.onPvpBlocked?.(payload)
+    })
+
+    room.onMessage('pvp_combo', (payload: { count?: unknown }) => {
+      if (gen !== this.generation || this.disposed) return
+      if (typeof payload?.count === 'number' && Number.isSafeInteger(payload.count)) {
+        this.events.onPvpCombo?.(payload.count)
+      }
+    })
+
     room.onMessage('pvp_kill', (payload: PvpKillEvent) => {
       if (gen !== this.generation || this.disposed) return
       this.events.onPvpKill?.(payload)
@@ -931,10 +949,25 @@ export class MamaNetworkClient {
     this.room?.send('trade_cancel', { tradeId })
   }
 
-  sendPvpAttack(targetSessionId: string, weaponId: string): boolean {
+  sendPvpAttack(
+    targetSessionId: string,
+    weaponId: string,
+    attackType: 'light' | 'heavy',
+    aimYaw: number,
+  ): boolean {
     if (!this.room || this.status !== 'connected') return false
-    this.room.send('pvp_attack', { targetSessionId, weaponId })
+    this.room.send('pvp_attack', { targetSessionId, weaponId, attackType, aimYaw })
     return true
+  }
+
+  setPvpGuard(guarding: boolean, aimYaw: number): void {
+    if (!this.room || this.status !== 'connected') return
+    this.room.send('pvp_guard', { guarding, aimYaw })
+  }
+
+  sendPvpDodge(): void {
+    if (!this.room || this.status !== 'connected') return
+    this.room.send('pvp_dodge')
   }
 
   pickupCoin(coinId: string): boolean {
