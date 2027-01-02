@@ -1,7 +1,14 @@
 import { Room, type Client } from '@colyseus/core'
 import { DroppedItemState, MamaState, PlayerState } from '../schema/MamaState.js'
+import { loadLeaderboards, saveBestScore } from '../persistence/database.js'
+import {
+  persistAccountAppearance,
+  persistAccountNickname,
+  resolveSessionFromToken,
+} from '../auth/emailAuth.js'
 
 interface JoinOptions {
+  authToken?: unknown
   nickname?: unknown
   color?: unknown
   avatarId?: unknown
@@ -100,7 +107,7 @@ interface LeaderboardState {
   tir: LeaderboardEntry[]
 }
 
-const WORLD_BOUNDS = 45
+const WORLD_BOUNDS = 80
 const LEADERBOARD_LIMIT = 5
 const SCORE_COOLDOWN_MS = 2500
 const CHAT_MAX_LENGTH = 140
@@ -170,6 +177,12 @@ const sharedLeaderboards: LeaderboardState = {
 }
 
 const activeRooms = new Set<MamaRoom>()
+// Verrouillage anti-double connexion : un seul socket actif par compte authentifié
+const activeAccountSessions = new Map<string, { sessionId: string; client: Client }>()
+
+export async function restoreLeaderboards(): Promise<void> {
+  Object.assign(sharedLeaderboards, await loadLeaderboards())
+}
 
 function recordSharedScore(game: GameId, nickname: string, value: number): boolean {
   const cleanName = sanitizeNickname(nickname, 'Voyageur')
@@ -283,6 +296,7 @@ export class MamaRoom extends Room<MamaState> {
   private lastScoreAt = new Map<string, number>()
   private trades = new Map<string, TradeSession>()
   private playerTrade = new Map<string, string>()
+  private sessionAccounts = new Map<string, string>()
 
   private findClientBySession(sessionId: string): Client | undefined {
     return this.clients.find((c) => c.sessionId === sessionId)
@@ -387,6 +401,22 @@ export class MamaRoom extends Room<MamaState> {
       if (payload.accessoryId !== undefined) {
         player.accessoryId = sanitizeAllowed(payload.accessoryId, ALLOWED_ACCESSORIES)
       }
+
+      const accountId = this.sessionAccounts.get(client.sessionId)
+      if (accountId) {
+        if (payload.nickname !== undefined) {
+          void persistAccountNickname(accountId, player.nickname).catch((err: unknown) => {
+            console.error('[auth] Sauvegarde pseudo impossible', err)
+          })
+        }
+        void persistAccountAppearance(accountId, player.avatarId, {
+          outfitId: player.outfitId,
+          weaponId: player.weaponId,
+          accessoryId: player.accessoryId,
+        }).catch((err: unknown) => {
+          console.error('[auth] Sauvegarde apparence impossible', err)
+        })
+      }
     })
 
     this.onMessage('score', (client: Client, payload: ScorePayload) => {
@@ -403,6 +433,10 @@ export class MamaRoom extends Room<MamaState> {
       const name = sanitizeNickname(payload.nickname, player?.nickname ?? 'Voyageur')
       if (recordSharedScore(payload.game, name, payload.value)) {
         broadcastLeaderboardToAll()
+        const value = payload.game === 'collecte' ? Number(payload.value.toFixed(2)) : Math.round(payload.value)
+        void saveBestScore(payload.game, name, value).catch((error: unknown) => {
+          console.error('[persistence] Écriture du classement impossible', error)
+        })
       }
     })
 
@@ -597,17 +631,32 @@ export class MamaRoom extends Room<MamaState> {
     })
   }
 
-  onJoin(client: Client, options: JoinOptions = {}): void {
+  async onJoin(client: Client, options: JoinOptions = {}): Promise<void> {
     const player = new PlayerState()
     const defaultColor = PALETTE[this.clients.length % PALETTE.length]
     const defaultName = `Voyageur-${client.sessionId.slice(0, 3)}`
 
-    player.nickname = sanitizeNickname(options.nickname, defaultName)
+    const account = await resolveSessionFromToken(options.authToken)
+    if (account) {
+      const prev = activeAccountSessions.get(account.id)
+      if (prev && prev.sessionId !== client.sessionId) {
+        try {
+          prev.client.send('session_replaced', { reason: 'new_login' })
+          prev.client.leave(4001)
+        } catch {
+          // Déjà fermé
+        }
+      }
+      activeAccountSessions.set(account.id, { sessionId: client.sessionId, client })
+      this.sessionAccounts.set(client.sessionId, account.id)
+    }
+
+    player.nickname = sanitizeNickname(account?.nickname ?? options.nickname, defaultName)
     player.color = sanitizeColor(options.color, defaultColor)
-    player.avatarId = sanitizeAvatarId(options.avatarId)
-    player.outfitId = sanitizeAllowed(options.outfitId, ALLOWED_OUTFITS)
-    player.weaponId = sanitizeAllowed(options.weaponId, ALLOWED_WEAPONS)
-    player.accessoryId = sanitizeAllowed(options.accessoryId, ALLOWED_ACCESSORIES)
+    player.avatarId = sanitizeAvatarId(account?.avatarId ?? options.avatarId)
+    player.outfitId = sanitizeAllowed(account?.equipment?.outfitId ?? options.outfitId, ALLOWED_OUTFITS)
+    player.weaponId = sanitizeAllowed(account?.equipment?.weaponId ?? options.weaponId, ALLOWED_WEAPONS)
+    player.accessoryId = sanitizeAllowed(account?.equipment?.accessoryId ?? options.accessoryId, ALLOWED_ACCESSORIES)
     player.x = clampFinite(options.x, -WORLD_BOUNDS, WORLD_BOUNDS, 0)
     player.z = clampFinite(options.z, -WORLD_BOUNDS, WORLD_BOUNDS, 2)
     if (typeof options.rotY === 'number' && Number.isFinite(options.rotY)) {
@@ -616,12 +665,24 @@ export class MamaRoom extends Room<MamaState> {
     player.anim = sanitizeAnim(options.anim)
 
     this.state.players.set(client.sessionId, player)
-    // Envoi ponctuel du Top 5 et des derniers messages de la room (hors tick de mouvement)
+    // Envoi ponctuel du Top 5, historique chat et (si connecté) solde Delix STRICTEMENT PRIVÉ
     client.send('leaderboard', sharedLeaderboards)
     client.send('chatHistory', this.chatHistory)
+    if (account) {
+      client.send('wallet_update', { delix: account.delix })
+      client.send('account_profile', account)
+    }
   }
 
   onLeave(client: Client): void {
+    const accountId = this.sessionAccounts.get(client.sessionId)
+    if (accountId) {
+      this.sessionAccounts.delete(client.sessionId)
+      const current = activeAccountSessions.get(accountId)
+      if (current && current.sessionId === client.sessionId) {
+        activeAccountSessions.delete(accountId)
+      }
+    }
     this.state.players.delete(client.sessionId)
     this.lastChatAt.delete(client.sessionId)
     this.lastScoreAt.delete(client.sessionId)

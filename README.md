@@ -6,6 +6,8 @@ Univers virtuel 3D social accessible dans le navigateur, avec un serveur multijo
 
 [Guide PWA et mobile](docs/pwa-mobile.md)
 
+[Persistance PostgreSQL](docs/persistence-postgresql.md)
+
 ## Client React, TypeScript et Vite
 
 This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.

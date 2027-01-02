@@ -114,6 +114,16 @@ export interface NetworkEventCallbacks {
   onDropRejected?: (data: { itemId: string; reason: string }) => void
   onPickupAccepted?: (data: { id: string; itemId: string }) => void
   onWalletUpdate?: (delix: number) => void
+  onAccountProfile?: (profile: {
+    id: string
+    email: string
+    nickname: string
+    avatarId: string
+    equipment: Record<string, string>
+    delix: number
+    inventory: { itemId: string; quantity: number }[]
+  }) => void
+  onSessionReplaced?: () => void
   onTradeInvite?: (data: TradeInviteEvent) => void
   onTradeWaiting?: (data: TradeWaitingEvent) => void
   onTradeState?: (data: TradeStateEvent) => void
@@ -282,6 +292,7 @@ export class MamaNetworkClient {
   private room: Room<RawMamaState> | null = null
   private currentScene: SceneId | null = null
   private currentProfile: PlayerProfile
+  private authToken: string | null = null
   private status: ConnectionStatus = 'offline'
   private generation = 0
   private retryTimer: number | null = null
@@ -404,6 +415,7 @@ export class MamaNetworkClient {
 
     try {
       const joined = await this.client.joinOrCreate<RawMamaState>(scene, {
+        authToken: this.authToken ?? undefined,
         nickname: this.currentProfile.nickname,
         color: this.currentProfile.color,
         avatarId: this.currentProfile.avatarId,
@@ -557,6 +569,34 @@ export class MamaNetworkClient {
       }
     })
 
+    room.onMessage('account_profile', (payload: unknown) => {
+      if (gen !== this.generation || this.disposed || !payload || typeof payload !== 'object') return
+      const p = payload as {
+        id?: unknown
+        email?: unknown
+        nickname?: unknown
+        avatarId?: unknown
+        equipment?: unknown
+        delix?: unknown
+        inventory?: unknown
+      }
+      if (typeof p.id !== 'string' || typeof p.email !== 'string') return
+      this.events.onAccountProfile?.({
+        id: p.id,
+        email: p.email,
+        nickname: typeof p.nickname === 'string' ? p.nickname : this.currentProfile.nickname,
+        avatarId: typeof p.avatarId === 'string' ? p.avatarId : this.currentProfile.avatarId,
+        equipment: p.equipment && typeof p.equipment === 'object' ? (p.equipment as Record<string, string>) : {},
+        delix: typeof p.delix === 'number' && Number.isFinite(p.delix) ? Math.floor(p.delix) : 0,
+        inventory: Array.isArray(p.inventory) ? (p.inventory as { itemId: string; quantity: number }[]) : [],
+      })
+    })
+
+    room.onMessage('session_replaced', () => {
+      if (gen !== this.generation || this.disposed) return
+      this.events.onSessionReplaced?.()
+    })
+
     room.onMessage('drop_accepted', (payload: { id: string; itemId: string }) => {
       if (gen !== this.generation || this.disposed) return
       this.events.onDropAccepted?.(payload)
@@ -616,6 +656,10 @@ export class MamaNetworkClient {
       if (gen !== this.generation || this.disposed) return
       // Garde le mode solo fonctionnel sans bloquer la scène
     })
+  }
+
+  setAuthToken(token: string | null): void {
+    this.authToken = token
   }
 
   updateProfile(profile: PlayerProfile): void {

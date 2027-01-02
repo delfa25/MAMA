@@ -1,11 +1,15 @@
-import { useEffect, useMemo, useRef, useLayoutEffect } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { BackSide, BufferAttribute, CanvasTexture, Color, Object3D, SphereGeometry, SRGBColorSpace, type InstancedMesh } from 'three'
 import type { PlanetId } from './planets'
 import { ALIEN_EDGES, type FormationPlacement as Place } from './planetLayout'
 
 type WorldVariant = Exclude<PlanetId, 'terre'>
 
-function Instances({ places, shape, color }: {
+function Instances({
+  places,
+  shape,
+  color,
+}: {
   places: readonly Place[]
   shape: 'crystal' | 'stone' | 'pearl'
   color: string
@@ -34,34 +38,55 @@ function Instances({ places, shape, color }: {
 }
 
 const formations: Record<WorldVariant, Place[]> = {
-  vesper: ALIEN_EDGES.flatMap((p) => [-1, 0, 1].map((offset) => ({
-    ...p, x: p.x + offset * 0.4, z: p.z + offset * 0.28, y: p.sy * 0.48,
-    sx: 0.55, sy: p.sy * (offset === 0 ? 1 : 0.68), sz: 0.55,
-  }))),
-  nacre: ALIEN_EDGES.map((p) => ({ ...p, y: p.sy * 0.32, sx: 1.1, sy: p.sy * 0.55, sz: 1.25 })),
+  vesper: ALIEN_EDGES.flatMap((p) =>
+    [-1, 0, 1].map((offset) => ({
+      ...p,
+      x: p.x + offset * 0.65,
+      z: p.z + offset * 0.42,
+      y: p.sy * 0.48,
+      sx: 0.78,
+      sy: p.sy * (offset === 0 ? 1 : 0.68),
+      sz: 0.78,
+    })),
+  ),
+  nacre: ALIEN_EDGES.map((p) => ({ ...p, y: p.sy * 0.32, sx: 1.5, sy: p.sy * 0.58, sz: 1.65 })),
 }
-const pearls: Place[] = ALIEN_EDGES.map((p) => ({ ...p, y: p.sy * 0.95, sx: 0.26, sy: 0.26, sz: 0.26 }))
-const distant: Place[] = Array.from({ length: 24 }, (_, i) => {
-  const a = i * Math.PI * 2 / 24
-  return { x: Math.sin(a) * 34, y: -2, z: 3 + Math.cos(a) * 36,
-    sx: 5 + i % 4, sy: 4 + i % 5, sz: 6 + i % 3, yaw: a }
+const pearls: Place[] = ALIEN_EDGES.map((p) => ({ ...p, y: p.sy * 0.92, sx: 0.38, sy: 0.38, sz: 0.38 }))
+const distant: Place[] = Array.from({ length: 28 }, (_, i) => {
+  const a = (i * Math.PI * 2) / 28
+  return {
+    x: Math.sin(a) * 74,
+    y: -3,
+    z: 18 + Math.cos(a) * 76,
+    sx: 10 + (i % 4) * 3,
+    sy: 8 + (i % 5) * 2.5,
+    sz: 10 + (i % 3) * 3,
+    yaw: a,
+  }
 })
-const islets: Place[] = Array.from({ length: 12 }, (_, i) => {
-  const a = i * Math.PI * 2 / 12
-  return { x: Math.sin(a) * 26, y: -0.2, z: 3 + Math.cos(a) * 28,
-    sx: 1.8 + i % 3, sy: 0.32, sz: 1.5 + i % 2, yaw: a }
+const islets: Place[] = Array.from({ length: 14 }, (_, i) => {
+  const a = (i * Math.PI * 2) / 14
+  return {
+    x: Math.sin(a) * 56,
+    y: -0.25,
+    z: 18 + Math.cos(a) * 58,
+    sx: 3.4 + (i % 3) * 1.4,
+    sy: 0.48,
+    sz: 2.8 + (i % 2) * 1.2,
+    yaw: a,
+  }
 })
 
 function Sky({ variant }: { variant: WorldVariant }) {
   const geometry = useMemo(() => {
-    const sphere = new SphereGeometry(48, 32, 16)
+    const sphere = new SphereGeometry(118, 32, 16)
     const pos = sphere.getAttribute('position')
     const colors = new Float32Array(pos.count * 3)
     const horizon = new Color(variant === 'vesper' ? '#e3a4b8' : '#bce8e6')
     const top = new Color(variant === 'vesper' ? '#523c87' : '#237ba5')
     const c = new Color()
     for (let i = 0; i < pos.count; i++) {
-      c.copy(horizon).lerp(top, Math.max(0, Math.min(1, pos.getY(i) / 30)))
+      c.copy(horizon).lerp(top, Math.max(0, Math.min(1, pos.getY(i) / 70)))
       c.toArray(colors, i * 3)
     }
     sphere.setAttribute('color', new BufferAttribute(colors, 3))
@@ -69,7 +94,7 @@ function Sky({ variant }: { variant: WorldVariant }) {
   }, [variant])
   useEffect(() => () => geometry.dispose(), [geometry])
   return (
-    <mesh geometry={geometry} position={[0, 0, 3]} renderOrder={-9}>
+    <mesh geometry={geometry} position={[0, 0, 18]} renderOrder={-9}>
       <meshBasicMaterial vertexColors side={BackSide} depthWrite={false} fog={false} toneMapped={false} />
     </mesh>
   )
@@ -105,22 +130,25 @@ export function PlanetLandscape({ variant }: { variant: WorldVariant }) {
   return (
     <group name={`paysage-${variant}`}>
       <Sky variant={variant} />
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.06, 3]}>
-        <planeGeometry args={[110, 110]} />
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.06, 18]}>
+        <planeGeometry args={[240, 240]} />
         <meshStandardMaterial color={variant === 'vesper' ? '#83536b' : '#3299a4'} roughness={0.3} metalness={0.2} />
       </mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 3]}>
-        <planeGeometry args={[41, 43]} />
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 18]}>
+        <planeGeometry args={[92, 96]} />
         <meshStandardMaterial map={ground} roughness={0.9} />
       </mesh>
       <Instances places={distant} shape="stone" color={variant === 'vesper' ? '#69517d' : '#547f87'} />
       {variant === 'nacre' && <Instances places={islets} shape="stone" color="#c5b68c" />}
-      <Instances places={formations[variant]} shape={variant === 'vesper' ? 'crystal' : 'stone'}
-        color={variant === 'vesper' ? '#ad73db' : '#83b5b7'} />
+      <Instances
+        places={formations[variant]}
+        shape={variant === 'vesper' ? 'crystal' : 'stone'}
+        color={variant === 'vesper' ? '#ad73db' : '#83b5b7'}
+      />
       {variant === 'nacre' && <Instances places={pearls} shape="pearl" color="#d0f2e9" />}
-      <group position={[0, 0, 19]} name="arche-naturelle">
+      <group position={[0, 0, 52]} name="arche-naturelle">
         <mesh>
-          <torusGeometry args={[3, 0.45, 6, 18, Math.PI]} />
+          <torusGeometry args={[6.2, 0.85, 6, 24, Math.PI]} />
           <meshStandardMaterial color={variant === 'vesper' ? '#a16bc2' : '#81afb1'} flatShading roughness={0.7} />
         </mesh>
       </group>

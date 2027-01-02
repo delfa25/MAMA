@@ -28,19 +28,26 @@ export interface MiniGame1Props {
   playerRef: RefObject<Group | null>
   cooldownUntilRef: RefObject<number>
   startSignal: number
+  origin?: [number, number, number]
+  openAir?: boolean
+  hideReturnPortal?: boolean
   onHudUpdate: (state: MiniGame1HudState) => void
   onFinishRun?: (runTime: number) => void
   onRoundReward?: (amount: number) => void
   onExit: () => void
 }
 
+const DEFAULT_ORIGIN: [number, number, number] = [0, 0, 0]
 const COLLECT_ANIM_DURATION = 0.26
 
-// Salon Collecte d'Orbes : arène lumineuse avec pistes guides, murets bas, anneaux au sol et 2 vagues
+// Collecte d'Orbes : arène intérieure ou aire ouverte (Terre) avec pistes guides, murets bas et 2 vagues
 export function MiniGame1({
   playerRef,
   cooldownUntilRef,
   startSignal,
+  origin = DEFAULT_ORIGIN,
+  openAir = false,
+  hideReturnPortal = false,
   onHudUpdate,
   onFinishRun,
   onRoundReward,
@@ -211,10 +218,13 @@ export function MiniGame1({
     const entityPos = state.gl.xr.isPresenting ? state.camera.position : playerRef.current?.position
     if (!entityPos) return
 
+    const localX = entityPos.x - origin[0]
+    const localZ = entityPos.z - origin[2]
+
     if (currentPhase === 'ready' || currentPhase === 'won' || currentPhase === 'lost') {
       if (performance.now() >= padCooldownUntilRef.current) {
-        const dx = entityPos.x - START_PAD_POS[0]
-        const dz = entityPos.z - START_PAD_POS[2]
+        const dx = localX - START_PAD_POS[0]
+        const dz = localZ - START_PAD_POS[2]
         if (dx * dx + dz * dz <= START_PAD_RADIUS_SQ) {
           startRound()
         }
@@ -240,8 +250,8 @@ export function MiniGame1({
     for (let i = startIdx; i < endIdx; i++) {
       if (mask[i]) continue
       const pos = ORB_POSITIONS[i]
-      const dx = entityPos.x - pos[0]
-      const dz = entityPos.z - pos[2]
+      const dx = localX - pos[0]
+      const dz = localZ - pos[2]
       if (dx * dx + dz * dz <= COLLECT_RADIUS_SQ) {
         mask[i] = true
         anims[i] = 0.001
@@ -314,34 +324,58 @@ export function MiniGame1({
   const orbsActive = phase === 'playing'
 
   return (
-    <group name="collecte-arena">
-      {/* === 1. SOL MARBRÉ & PISTES DE CIRCULATION === */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.004, 6]}>
-        <planeGeometry args={[22, 28]} />
-        <meshStandardMaterial
-          map={marbleTex.map}
-          roughnessMap={marbleTex.roughnessMap}
-          bumpMap={marbleTex.bumpMap}
-          bumpScale={0.02}
-          roughness={1}
-          metalness={0.26}
-        />
-      </mesh>
+    <group name="collecte-arena" position={origin}>
+      {/* === 1. SOL (intérieur marbré ou repère léger à l'air libre) === */}
+      {!openAir && (
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.004, 6]}>
+          <planeGeometry args={[22, 28]} />
+          <meshStandardMaterial
+            map={marbleTex.map}
+            roughnessMap={marbleTex.roughnessMap}
+            bumpMap={marbleTex.bumpMap}
+            bumpScale={0.02}
+            roughness={1}
+            metalness={0.26}
+          />
+        </mesh>
+      )}
+      {openAir && (
+        <group position={[-7.6, 0, 0.2]} rotation={[0, Math.PI - 0.32, 0]} name="collecte-open-sign">
+          <mesh position={[-2.0, 1.3, 0]}>
+            <cylinderGeometry args={[0.08, 0.1, 2.6, 8]} />
+            <meshStandardMaterial color="#4e3524" roughness={0.85} />
+          </mesh>
+          <mesh position={[2.0, 1.3, 0]}>
+            <cylinderGeometry args={[0.08, 0.1, 2.6, 8]} />
+            <meshStandardMaterial color="#4e3524" roughness={0.85} />
+          </mesh>
+          <mesh position={[0, 2.25, 0]}>
+            <boxGeometry args={[4.8, 0.95, 0.16]} />
+            <meshStandardMaterial color="#0f172a" roughness={0.4} metalness={0.4} />
+          </mesh>
+          <Text position={[0, 2.4, 0.1]} fontSize={0.3} color="#00f0ff" anchorX="center">
+            COLLECTE D&apos;ORBES
+          </Text>
+          <Text position={[0, 2.04, 0.1]} fontSize={0.18} color="#fbbf24" anchorX="center">
+            12 orbes · 2 vagues · +DLX
+          </Text>
+        </group>
+      )}
 
       {/* Pistes lumineuses guidant le regard vers les 2 couloirs et la zone de vague 2 */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.009, 6]}>
-        <planeGeometry args={[0.16, 22]} />
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.024, 9.6]}>
+        <planeGeometry args={[0.16, 16.5]} />
         <meshStandardMaterial color="#00f0ff" emissive="#00f0ff" emissiveIntensity={1.15} />
       </mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-6.8, 0.009, 10.5]}>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-6.8, 0.024, 10.5]}>
         <planeGeometry args={[0.12, 12.5]} />
         <meshStandardMaterial color="#38bdf8" emissive="#38bdf8" emissiveIntensity={0.95} />
       </mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[6.8, 0.009, 10.5]}>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[6.8, 0.024, 10.5]}>
         <planeGeometry args={[0.12, 12.5]} />
         <meshStandardMaterial color="#38bdf8" emissive="#38bdf8" emissiveIntensity={0.95} />
       </mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.009, 10.2]}>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.024, 10.2]}>
         <planeGeometry args={[18, 0.12]} />
         <meshStandardMaterial
           color={wave === 2 ? '#fbbf24' : '#00f0ff'}
@@ -350,12 +384,16 @@ export function MiniGame1({
         />
       </mesh>
 
-      {/* === 2. ENCEINTE AÉRÉE (baies vitrées + murets) === */}
-      <WindowBayWall position={[0, 0, -8]} width={22} height={4.8} rotationY={0} ledColor="#00f0ff" bayCount={4} />
-      <WindowBayWall position={[0, 0, 20]} width={22} height={4.8} rotationY={Math.PI} ledColor="#00f0ff" bayCount={4} />
-      <ArchitecturalWall position={[-11, 0, 6]} width={28} height={4.8} rotationY={Math.PI * 0.5} ledColor="#38bdf8" />
-      <ArchitecturalWall position={[11, 0, 6]} width={28} height={4.8} rotationY={-Math.PI * 0.5} ledColor="#38bdf8" />
-      <DestinationIdentity destination="collecte" halfWidth={10.84} centerZ={6} wallLength={28} height={4.8} />
+      {/* === 2. ENCEINTE AÉRÉE (uniquement hors mode air libre) === */}
+      {!openAir && (
+        <>
+          <WindowBayWall position={[0, 0, -8]} width={22} height={4.8} rotationY={0} ledColor="#00f0ff" bayCount={4} />
+          <WindowBayWall position={[0, 0, 20]} width={22} height={4.8} rotationY={Math.PI} ledColor="#00f0ff" bayCount={4} />
+          <ArchitecturalWall position={[-11, 0, 6]} width={28} height={4.8} rotationY={Math.PI * 0.5} ledColor="#38bdf8" />
+          <ArchitecturalWall position={[11, 0, 6]} width={28} height={4.8} rotationY={-Math.PI * 0.5} ledColor="#38bdf8" />
+          <DestinationIdentity destination="collecte" halfWidth={10.84} centerZ={6} wallLength={28} height={4.8} />
+        </>
+      )}
 
       {/* === 3. MURETS BAS DE COUVERTURE (collisions réelles) === */}
       {COLLECTE_COVER_WALLS.map((w, idx) => (
@@ -520,14 +558,16 @@ export function MiniGame1({
       })}
 
       {/* Portail de retour vers le Hub */}
-      <Portal
-        position={MINIGAME1_RETURN_PORTAL_POS}
-        label="Retour Hub"
-        color="#f59e0b"
-        targetRef={playerRef}
-        cooldownUntilRef={cooldownUntilRef}
-        onEnter={onExit}
-      />
+      {!hideReturnPortal && (
+        <Portal
+          position={MINIGAME1_RETURN_PORTAL_POS}
+          label="Retour Hub"
+          color="#f59e0b"
+          targetRef={playerRef}
+          cooldownUntilRef={cooldownUntilRef}
+          onEnter={onExit}
+        />
+      )}
     </group>
   )
 }

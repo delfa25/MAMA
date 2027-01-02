@@ -18,6 +18,8 @@ export interface HUDProps {
   isTutorialOpen: boolean
   isLeaderboardOpen: boolean
   isBagOpen: boolean
+  isAccountOpen: boolean
+  accountEmail?: string | null
   delixBalance: number
   leaderboards: LeaderboardState
   isMuted: boolean
@@ -33,6 +35,7 @@ export interface HUDProps {
   onToggleTutorial: (open: boolean) => void
   onToggleLeaderboard: (open: boolean) => void
   onToggleBag: (open: boolean) => void
+  onToggleAccount: (open: boolean) => void
   onEnterVR: () => void
 }
 
@@ -155,6 +158,8 @@ export function HUD({
   isTutorialOpen,
   isLeaderboardOpen,
   isBagOpen,
+  isAccountOpen,
+  accountEmail = null,
   delixBalance,
   leaderboards,
   isMuted,
@@ -170,6 +175,7 @@ export function HUD({
   onToggleTutorial,
   onToggleLeaderboard,
   onToggleBag,
+  onToggleAccount,
   onEnterVR,
 }: HUDProps) {
   const isMobile = useIsMobileTouch()
@@ -356,6 +362,30 @@ export function HUD({
               {nickname}
             </button>
           )}
+          <span style={{ opacity: 0.3 }}>|</span>
+          <button
+            type="button"
+            title={accountEmail ? `Connecté : ${accountEmail}` : 'Connexion / Créer un compte'}
+            onClick={() => {
+              onToggleTutorial(false)
+              onToggleLeaderboard(false)
+              onToggleBag(false)
+              onToggleAccount(!isAccountOpen)
+            }}
+            style={{
+              background: accountEmail ? 'rgba(34, 197, 94, 0.16)' : 'rgba(15, 23, 42, 0.85)',
+              color: accountEmail ? '#4ade80' : '#cbd5e1',
+              border: `1px solid ${accountEmail ? 'rgba(34, 197, 94, 0.55)' : 'rgba(148, 163, 184, 0.35)'}`,
+              borderRadius: '5px',
+              padding: '2px 7px',
+              fontSize: '11px',
+              fontWeight: 700,
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {accountEmail ? 'Compte ✓' : 'Compte'}
+          </button>
         </div>
 
         {/* Contrôles discrets en haut à droite : Solde Delix, Mute, Classement, Tutoriel */}
@@ -718,11 +748,13 @@ export function HUD({
                 Le portail Hub MAMA permet de revenir à la capitale.
               </div>
               <div>
-                <strong style={{ color: '#f8fafc' }}>Activités des planètes :</strong> explore
-                librement la région. Suis les anneaux dorés dans l&apos;ordre pour terminer le
-                sentier, ou découvre les trois balises dans n&apos;importe quel ordre. Sur Vesper
-                et Nacre, reste dans chaque anneau pour le charger. Chaque activité rapporte des
-                Delix à sa première réussite.
+                <strong style={{ color: '#f8fafc' }}>Planètes &amp; Défis :</strong> la planète{' '}
+                <em>Terre</em> (grande vallée à ciel ouvert) réunit deux défis bien espacés :{' '}
+                <em>Collecte d&apos;Orbes</em> à l’ouest (12 orbes en 2 vagues) et{' '}
+                <em>Stand de Tir</em> à l’est (armes <em>1</em> Pistolet / <em>2</em> Arbalète).
+                Marche sur le socle <em>START</em> / <em>REJOUER</em> (ou <em>Entrée</em> /{' '}
+                <em>Espace</em>) pour lancer et gagner des <em>Delix (DLX)</em>. Les versions
+                d’armes optimisées s’achètent à la <em>Boutique</em>.
               </div>
               <div>
                 <strong style={{ color: '#f8fafc' }}>Chat, Émotes &amp; Salon :</strong> appuie sur{' '}

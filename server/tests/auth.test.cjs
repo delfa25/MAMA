@@ -1,0 +1,61 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const auth = require('../dist/auth/emailAuth.js')
+
+test('normalisation e-mail et hachage scrypt sécurisé', () => {
+  assert.equal(auth.normalizeEmail('  Test@Mama.Game  '), 'test@mama.game')
+  assert.equal(auth.normalizeEmail('pas-un-email'), null)
+  assert.equal(auth.validatePassword('court'), null)
+  assert.equal(auth.validatePassword('motdepasse123'), 'motdepasse123')
+
+  const hash = auth.hashPassword('motdepasse123')
+  assert.ok(hash.startsWith('scrypt$'))
+  assert.equal(auth.verifyPassword('motdepasse123', hash), true)
+  assert.equal(auth.verifyPassword('mauvaismotdepasse', hash), false)
+})
+
+test('cycle inscription -> connexion -> session -> déconnexion (mode mémoire)', async () => {
+  auth.resetMemoryAuthForTests()
+
+  const reg = await auth.registerAccount({
+    email: 'Alice@Example.com',
+    password: 'SecretPassword99',
+    nickname: 'Alice',
+    avatarId: 'mama_self',
+  })
+  assert.equal(reg.ok, true)
+  assert.equal(reg.account.email, 'alice@example.com')
+  assert.equal(reg.account.delix, 100)
+  assert.equal(reg.account.avatarId, 'mama_self')
+  assert.equal(reg.persistent, false)
+
+  // Doublon d'e-mail refusé
+  const dup = await auth.registerAccount({
+    email: 'alice@example.com',
+    password: 'OtherPassword99',
+  })
+  assert.equal(dup.ok, false)
+  assert.equal(dup.status, 409)
+
+  // Mauvais mot de passe refusé
+  const badLogin = await auth.loginAccount({
+    email: 'alice@example.com',
+    password: 'WrongPassword11',
+  })
+  assert.equal(badLogin.ok, false)
+  assert.equal(badLogin.status, 401)
+
+  // Connexion valide + session
+  const login = await auth.loginAccount({
+    email: 'ALICE@example.com',
+    password: 'SecretPassword99',
+  })
+  assert.equal(login.ok, true)
+  const resolved = await auth.resolveSessionFromToken(login.token)
+  assert.equal(resolved.id, reg.account.id)
+  assert.equal('passwordHash' in resolved, false)
+
+  // Révocation au logout
+  await auth.revokeSession(login.token)
+  assert.equal(await auth.resolveSessionFromToken(login.token), null)
+})

@@ -10,8 +10,8 @@ import { DroppedItems } from './components/Scene/DroppedItems'
 import { HubScene } from './scenes/Hub'
 import { PlanetRegion } from './worlds/PlanetRegion'
 import { getPlanet, PLANETS } from './worlds/planets'
-import { ALIEN_COLLIDERS } from './worlds/planetLayout'
-import { EARTH_BOUNDS, EARTH_CAMERA_BOUNDS, EARTH_COLLIDERS } from './scenes/Earth/earthLayout'
+import { ALIEN_BOUNDS, ALIEN_CAMERA_BOUNDS, ALIEN_COLLIDERS } from './worlds/planetLayout'
+import { EARTH_BOUNDS, EARTH_CAMERA_BOUNDS, EARTH_COLLIDERS, EARTH_SPAWN_POS } from './scenes/Earth/earthLayout'
 import {
   findNearestAvailableSeat,
   HUB_CAMERA_BOUNDS,
@@ -29,6 +29,7 @@ import type { AvatarAnim, EmoteId } from './components/Player/AvatarModel'
 import { CameraRig } from './components/Player/CameraRig'
 import { RemotePlayers } from './components/Player/RemotePlayers'
 import { HUD, type SceneId } from './components/UI/HUD'
+import { AuthModal } from './components/UI/AuthModal'
 import { ChatPanel } from './components/UI/ChatPanel'
 import { InventoryBag } from './components/UI/InventoryBag'
 import { TradeModal } from './components/UI/TradeModal'
@@ -86,6 +87,16 @@ import {
   type EconomyState,
 } from './state/economyStore'
 import {
+  clearStoredAuth,
+  fetchCurrentAccount,
+  loadStoredAccount,
+  loadStoredAuthToken,
+  logoutAccount,
+  saveStoredAuth,
+  type AccountProfile,
+  type AuthSessionResult,
+} from './services/authClient'
+import {
   createEmptyLeaderboards,
   loadLocalLeaderboards,
   mergeLeaderboards,
@@ -129,7 +140,10 @@ function getArrivalSpawn(from: SceneId, to: SceneId): { pos: [number, number, nu
     // Dos au portail cyan (Collecte d'Orbes)
     return { pos: [HUB_PORTAL_COLLECTE_POS[0], 0, HUB_PORTAL_COLLECTE_POS[2] + 2.8], yaw: 0 }
   }
-  if (getPlanet(to)) return { pos: [0, 0, -11], yaw: 0 }
+  if (to === 'terre') {
+    return { pos: [EARTH_SPAWN_POS[0], EARTH_SPAWN_POS[1], EARTH_SPAWN_POS[2]], yaw: 0 }
+  }
+  if (getPlanet(to)) return { pos: [0, 0, -17], yaw: 0 }
   // Dos au portail de retour à l'intérieur de Collecte d'Orbes / Stand de Tir / Boutique
   return { pos: [0, 0, -3.2], yaw: 0 }
 }
@@ -142,6 +156,10 @@ export default function App() {
   const [isTutorialOpen, setIsTutorialOpen] = useState(false)
   const [isLeaderboardOpen, setIsLeaderboardOpen] = useState(false)
   const [isBagOpen, setIsBagOpen] = useState(false)
+  const [isAccountOpen, setIsAccountOpen] = useState(false)
+  const [authToken, setAuthToken] = useState<string | null>(() => loadStoredAuthToken())
+  const [account, setAccount] = useState<AccountProfile | null>(() => loadStoredAccount())
+  const [isAuthPersistent, setIsAuthPersistent] = useState<boolean | null>(null)
   const [isChatFocused, setIsChatFocused] = useState(false)
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([])
   const [activeBubbles, setActiveBubbles] = useState<Record<string, string>>({})
@@ -200,6 +218,8 @@ export default function App() {
   const [minigame2StartSignal, setMinigame2StartSignal] = useState(0)
   const [rangeWeaponSlot, setRangeWeaponSlot] = useState<1 | 2>(1)
   const [shotRecoilTrigger, setShotRecoilTrigger] = useState(0)
+  const [earthZone, setEarthZone] = useState<'explore' | 'collecte' | 'tir'>('explore')
+  const earthZoneRef = useRef<'explore' | 'collecte' | 'tir'>('explore')
 
   const slot1Weapon = useMemo(
     () => resolveActiveRangeWeapon(1, economy.ownedIds, economy.equipped.weaponId),
@@ -209,7 +229,11 @@ export default function App() {
     () => resolveActiveRangeWeapon(2, economy.ownedIds, economy.equipped.weaponId),
     [economy.equipped.weaponId, economy.ownedIds],
   )
-  const activeRangeWeapon = activeScene === 'tir' ? (rangeWeaponSlot === 1 ? slot1Weapon : slot2Weapon) : null
+  const isShootingActive =
+    activeScene === 'tir' || (activeScene === 'terre' && earthZone === 'tir')
+  const activeRangeWeapon = isShootingActive
+    ? (rangeWeaponSlot === 1 ? slot1Weapon : slot2Weapon)
+    : null
 
   const activeSceneRef = useRef<SceneId>('hub')
   const nicknameRef = useRef(nickname)
@@ -224,7 +248,6 @@ export default function App() {
   const rewardTimerRef = useRef<number | null>(null)
   const isTransitioningRef = useRef<boolean>(false)
   const networkClientRef = useRef<MamaNetworkClient | null>(null)
-  const claimedPlanetRewardsRef = useRef(new Set<string>())
   const remotePlayersRef = useRef<Map<string, RemotePlayerData>>(new Map())
   const bubbleTimersRef = useRef<Map<string, number>>(new Map())
   const initialProfileRef = useRef({
@@ -328,19 +351,6 @@ export default function App() {
     [showToast],
   )
 
-  const handlePlanetReward = useCallback((key: string, amount: number) => {
-    if (claimedPlanetRewardsRef.current.has(key)) return
-    claimedPlanetRewardsRef.current.add(key)
-    try {
-      const storageKey = key === 'terre_trail' ? 'mama_terre_sentier_complete' : `mama_planet_reward_${key}`
-      if (window.localStorage.getItem(storageKey) === '1') return
-      window.localStorage.setItem(storageKey, '1')
-    } catch {
-      // La récompense reste unique pendant cette session si le stockage est indisponible.
-    }
-    handleAwardDelix(amount)
-  }, [handleAwardDelix])
-
   // Raccourcis I / Tab pour ouvrir/fermer le Sac (désactivés quand le chat ou une autre modale est actif)
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -380,6 +390,23 @@ export default function App() {
             saveEconomyState(next)
             return next
           })
+          setAccount((prev) => (prev ? { ...prev, delix } : prev))
+        },
+        onAccountProfile: (profile) => {
+          setAccount(profile)
+          const savedName = saveNickname(profile.nickname)
+          setNickname(savedName)
+          setEconomy((prev) => {
+            const next: EconomyState = {
+              ...prev,
+              delix: profile.delix,
+            }
+            saveEconomyState(next)
+            return next
+          })
+        },
+        onSessionReplaced: () => {
+          showToast('Session ouverte dans un autre onglet')
         },
         onDropAccepted: ({ itemId }) => {
           setEconomy((prev) => {
@@ -442,6 +469,7 @@ export default function App() {
       },
     )
     networkClientRef.current = client
+    client.setAuthToken(loadStoredAuthToken())
     remotePlayersRef.current = client.remotePlayers
     const bubbleTimers = bubbleTimersRef.current
 
@@ -459,6 +487,82 @@ export default function App() {
     }
   }, [handleChatHistory, handleChatMessage, showToast, syncProfile])
 
+  // Vérifie la session sauvegardée au démarrage (mode invité transparent si absent/hors ligne)
+  useEffect(() => {
+    const token = loadStoredAuthToken()
+    if (!token) return
+    let active = true
+    void fetchCurrentAccount(token).then((result) => {
+      if (!active) return
+      if (result.ok) {
+        setAccount(result.account)
+        setIsAuthPersistent(result.persistent)
+        setAuthToken(token)
+        networkClientRef.current?.setAuthToken(token)
+        const savedName = saveNickname(result.account.nickname)
+        setNickname(savedName)
+        setEconomy((prev) => {
+          const next: EconomyState = { ...prev, delix: result.account.delix }
+          saveEconomyState(next)
+          return next
+        })
+      } else if (result.unauthorized) {
+        setAccount(null)
+        setAuthToken(null)
+        setIsAuthPersistent(null)
+        networkClientRef.current?.setAuthToken(null)
+      }
+    })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const handleAuthenticated = useCallback(
+    (result: AuthSessionResult) => {
+      setAuthToken(result.token)
+      setAccount(result.account)
+      setIsAuthPersistent(result.persistent)
+      saveStoredAuth(result.token, result.account)
+      networkClientRef.current?.setAuthToken(result.token)
+      const savedName = saveNickname(result.account.nickname)
+      setNickname(savedName)
+      setEconomy((prev) => {
+        const ownedSet = new Set(prev.ownedIds)
+        for (const entry of result.account.inventory) {
+          if (getShopItem(entry.itemId)) ownedSet.add(entry.itemId)
+        }
+        const next: EconomyState = {
+          ...prev,
+          delix: result.account.delix,
+          ownedIds: Array.from(ownedSet),
+        }
+        saveEconomyState(next)
+        return next
+      })
+      const player = playerRef.current
+      void networkClientRef.current?.switchRoom(
+        activeSceneRef.current,
+        player ? player.position.x : 0,
+        player ? player.position.z : activeSceneRef.current === 'hub' ? 12.2 : -3.2,
+        player ? player.rotation.y : activeSceneRef.current === 'hub' ? Math.PI : 0,
+      )
+      showToast(`Connecté : ${result.account.nickname}`)
+    },
+    [showToast],
+  )
+
+  const handleLogout = useCallback(() => {
+    const previousToken = authToken
+    void logoutAccount(previousToken)
+    clearStoredAuth()
+    setAuthToken(null)
+    setAccount(null)
+    setIsAuthPersistent(null)
+    networkClientRef.current?.setAuthToken(null)
+    showToast('Déconnecté (mode invité)')
+  }, [authToken, showToast])
+
   // Change de room Colyseus à chaque changement de scène (hub <-> collecte <-> tir <-> shop)
   useEffect(() => {
     const client = networkClientRef.current
@@ -473,6 +577,21 @@ export default function App() {
   const handleMoveSample = useCallback(
     (x: number, z: number, rotY: number, anim: AvatarAnim, seatId = '') => {
       networkClientRef.current?.sendMove(x, z, rotY, anim, seatId)
+      if (activeSceneRef.current === 'terre') {
+        const nextZone: 'explore' | 'collecte' | 'tir' =
+          x < -10 && z > -2 && z < 28
+            ? 'collecte'
+            : x > 10 && z > -2 && z < 28
+              ? 'tir'
+              : 'explore'
+        if (nextZone !== earthZoneRef.current) {
+          earthZoneRef.current = nextZone
+          setEarthZone(nextZone)
+        }
+      } else if (earthZoneRef.current !== 'explore') {
+        earthZoneRef.current = 'explore'
+        setEarthZone('explore')
+      }
     },
     [],
   )
@@ -613,13 +732,17 @@ export default function App() {
       snapRequestedRef.current = true
       cooldownUntilRef.current = performance.now() + TELEPORT_COOLDOWN_MS
 
-      if (scene === 'collecte') {
+      earthZoneRef.current = 'explore'
+      setEarthZone('explore')
+      if (scene === 'collecte' || scene === 'terre') {
         setMinigame1StartSignal(0)
         setMinigame1Hud(createInitialHudState())
-      } else if (scene === 'tir') {
+      }
+      if (scene === 'tir' || scene === 'terre') {
         setMinigame2StartSignal(0)
         setMinigame2Hud(createInitialMg2HudState())
-      } else if (scene === 'shop') {
+      }
+      if (scene === 'shop') {
         setShopSelectedId(null)
         setShopHoveredId(null)
         setShopNearbyId(null)
@@ -659,7 +782,7 @@ export default function App() {
   }, [])
 
   const tradeBlocking = activeTrade !== null
-  const modalsOpen = isTutorialOpen || isLeaderboardOpen || isBagOpen || tradeBlocking
+  const modalsOpen = isTutorialOpen || isLeaderboardOpen || isBagOpen || isAccountOpen || tradeBlocking
   const shortcutsDisabled = modalsOpen || isChatFocused
   const localChatBubble = networkSnapshot.sessionId
     ? (activeBubbles[networkSnapshot.sessionId] ?? null)
@@ -700,11 +823,13 @@ export default function App() {
         isTutorialOpen={isTutorialOpen}
         isLeaderboardOpen={isLeaderboardOpen}
         isBagOpen={isBagOpen}
+        isAccountOpen={isAccountOpen}
+        accountEmail={account?.email ?? null}
         delixBalance={economy.delix}
         leaderboards={mergedLeaderboards}
         isMuted={isMuted}
         sprintToggled={sprintToggled}
-        disableEmoteShortcuts={shortcutsDisabled || activeScene === 'tir'}
+        disableEmoteShortcuts={shortcutsDisabled || isShootingActive}
         nickname={nickname}
         connectionStatus={networkSnapshot.status}
         playerCount={networkSnapshot.playerCount}
@@ -715,7 +840,19 @@ export default function App() {
         onToggleTutorial={setIsTutorialOpen}
         onToggleLeaderboard={setIsLeaderboardOpen}
         onToggleBag={setIsBagOpen}
+        onToggleAccount={setIsAccountOpen}
         onEnterVR={() => void store.enterVR()}
+      />
+
+      <AuthModal
+        isOpen={isAccountOpen}
+        account={account}
+        isPersistent={isAuthPersistent}
+        defaultNickname={nickname}
+        currentAvatarId={activeAvatarId}
+        onClose={() => setIsAccountOpen(false)}
+        onAuthenticated={handleAuthenticated}
+        onLogout={handleLogout}
       />
 
       <InventoryBag
@@ -815,7 +952,7 @@ export default function App() {
         </button>
       )}
 
-      {activeScene === 'collecte' && (
+      {(activeScene === 'collecte' || (activeScene === 'terre' && earthZone === 'collecte')) && (
         <MiniGame1HUD
           hud={minigame1Hud}
           disableShortcuts={shortcutsDisabled}
@@ -823,7 +960,7 @@ export default function App() {
         />
       )}
 
-      {activeScene === 'tir' && (
+      {isShootingActive && (
         <MiniGame2HUD
           hud={minigame2Hud}
           disableShortcuts={shortcutsDisabled}
@@ -868,7 +1005,10 @@ export default function App() {
       >
         <XR store={store}>
           <Lighting />
-          <HubEnvironment />
+          <HubEnvironment
+            fogNear={activePlanet ? (activePlanet.id === 'terre' ? 48 : 40) : 12}
+            fogFar={activePlanet ? (activePlanet.id === 'terre' ? 165 : 145) : 46}
+          />
 
           {activePlanet && (
             <PlanetRegion
@@ -876,8 +1016,16 @@ export default function App() {
               planet={activePlanet}
               playerRef={playerRef}
               cooldownUntilRef={cooldownUntilRef}
+              collecteStartSignal={minigame1StartSignal}
+              tirStartSignal={minigame2StartSignal}
+              activeWeapon={activeRangeWeapon ?? slot1Weapon}
+              onFireShot={() => setShotRecoilTrigger((n) => n + 1)}
+              onCollecteHudUpdate={setMinigame1Hud}
+              onTirHudUpdate={setMinigame2Hud}
+              onFinishCollecte={(runTime) => handleRecordScore('collecte', runTime)}
+              onFinishTir={(score) => handleRecordScore('tir', score)}
+              onDelixReward={handleAwardDelix}
               onExit={() => navigateTo('hub')}
-              onReward={handlePlanetReward}
             />
           )}
           {activeScene === 'collecte' && (
@@ -984,7 +1132,7 @@ export default function App() {
             color={playerColor}
             roomBounds={
               activePlanet
-                ? EARTH_BOUNDS
+                ? (activePlanet.id === 'terre' ? EARTH_BOUNDS : ALIEN_BOUNDS)
                 : activeScene === 'hub'
                 ? HUB_ROOM_BOUNDS
                 : activeScene === 'collecte'
@@ -1022,7 +1170,7 @@ export default function App() {
             isRunningRef={isRunningRef}
             roomBounds={
               activePlanet
-                ? EARTH_CAMERA_BOUNDS
+                ? (activePlanet.id === 'terre' ? EARTH_CAMERA_BOUNDS : ALIEN_CAMERA_BOUNDS)
                 : activeScene === 'hub'
                 ? HUB_CAMERA_BOUNDS
                 : activeScene === 'collecte'

@@ -10,9 +10,8 @@ Le Hub est la capitale virtuelle de MAMA. Les portails relient des lieux reconna
 
 Le modèle de navigation est **univers → capitale → planète → région → activités**. Les portails du Hub donnent accès aux planètes. Une région est librement explorable et peut accueillir plusieurs activités facultatives. Les défis ne définissent pas la destination du portail.
 
-- Le catalogue `src/worlds/planets.ts` définit les identifiants, noms, régions, couleurs, portes, parcours et balises.
-- Terre propose la vallée forestière, Vesper le désert de verre et Nacre l’archipel azur. Une région est disponible par planète pour le moment.
-- `PlanetRegion` gère les activités locales. Le sentier suit des étapes ordonnées, les balises se découvrent librement. Vesper et Nacre demandent de rester dans les anneaux pour les charger. Les récompenses de première réussite sont conservées localement.
+- Le catalogue `src/worlds/planets.ts` définit les identifiants, noms, régions, couleurs et portes des planètes.
+- Terre propose la grande vallée forestière à l’air libre hébergeant les vrais défis bien distants (**Collecte d’Orbes** à l’ouest, **Stand de Tir** à l’est) rémunérés en Delix (`MiniGame1` et `MiniGame2` avec `openAir` et `origin`). Vesper (désert de verre) et Nacre (archipel azur) sont de grandes régions ouvertes sans anciens semblants de jeux.
 - `PlanetLandscape` et `EarthLandscape` produisent les décors procéduraux. Garder les limites, collisions et points d’intérêt cohérents.
 - Chaque planète active possède une room Colyseus distincte. Ajouter les nouvelles rooms au serveur et documenter les activités dans le tutoriel.
 - Les anciens mini-jeux restent dans le code pour une éventuelle réintégration comme activités de région. Le Hub ne les expose plus directement. La boutique reste un service du Hub.

@@ -1,133 +1,126 @@
-import { useRef, useState, type RefObject } from 'react'
-import { useFrame } from '@react-three/fiber'
+import { type RefObject } from 'react'
 import { Text } from '@react-three/drei'
-import type { Group, Mesh } from 'three'
+import type { Group } from 'three'
 import { Portal } from '../components/Scene/Portal'
 import { EarthLandscape } from '../scenes/Earth/EarthLandscape'
-import { EARTH_RETURN_PORTAL } from '../scenes/Earth/earthLayout'
+import {
+  EARTH_COLLECTE_ORIGIN,
+  EARTH_RETURN_PORTAL,
+  EARTH_TIR_ORIGIN,
+} from '../scenes/Earth/earthLayout'
+import { MiniGame1 } from '../games/MiniGame1'
+import type { MiniGame1HudState } from '../games/MiniGame1/constants'
+import { MiniGame2 } from '../games/MiniGame2'
+import type { MiniGame2HudState } from '../games/MiniGame2/constants'
+import type { RangedWeaponStats } from '../procedural/weaponStats'
 import { PlanetLandscape } from './PlanetLandscape'
+import { ALIEN_RETURN_PORTAL } from './planetLayout'
 import type { PlanetDefinition } from './planets'
 
 interface PlanetRegionProps {
   planet: PlanetDefinition
   playerRef: RefObject<Group | null>
   cooldownUntilRef: RefObject<number>
+  collecteStartSignal: number
+  tirStartSignal: number
+  activeWeapon: RangedWeaponStats
+  onFireShot: () => void
+  onCollecteHudUpdate: (state: MiniGame1HudState) => void
+  onTirHudUpdate: (state: MiniGame2HudState) => void
+  onFinishCollecte: (runTime: number) => void
+  onFinishTir: (score: number) => void
+  onDelixReward: (amount: number) => void
   onExit: () => void
-  onReward: (key: string, amount: number) => void
 }
 
-// Deux activités facultatives dans chaque région, disponibles pendant l’exploration.
-export function PlanetRegion({ planet, playerRef, cooldownUntilRef, onExit, onReward }: PlanetRegionProps) {
-  const [step, setStep] = useState(0)
-  const [surveyMask, setSurveyMask] = useState(0)
-  const [charge, setCharge] = useState(0)
-  const progress = useRef(0)
-  const surveyed = useRef(0)
-  const held = useRef(0)
-  const chargeBucket = useRef(0)
-  const ring = useRef<Mesh | null>(null)
+// Régions planétaires agrandies à l'air libre (sans les anciens semblants de jeux).
+// Terre héberge les vrais défis bien distants : Collecte d'Orbes (Ouest) et Stand de Tir (Est).
+export function PlanetRegion({
+  planet,
+  playerRef,
+  cooldownUntilRef,
+  collecteStartSignal,
+  tirStartSignal,
+  activeWeapon,
+  onFireShot,
+  onCollecteHudUpdate,
+  onTirHudUpdate,
+  onFinishCollecte,
+  onFinishTir,
+  onDelixReward,
+  onExit,
+}: PlanetRegionProps) {
+  const isEarth = planet.id === 'terre'
+  const returnPortal = isEarth ? EARTH_RETURN_PORTAL : ALIEN_RETURN_PORTAL
 
-  useFrame((_state, delta) => {
-    if (ring.current) ring.current.rotation.z += Math.min(delta, 0.05) * 0.35
-    const player = playerRef.current
-    if (!player) return
-    const next = planet.trail[progress.current]
-    if (next) {
-      const dx = player.position.x - next[0]
-      const dz = player.position.z - next[1]
-      if (dx * dx + dz * dz <= 2.25) {
-        held.current += Math.min(delta, 0.05)
-        const fraction = planet.holdSeconds > 0 ? Math.min(1, held.current / planet.holdSeconds) : 1
-        const bucket = Math.floor(fraction * 4) * 25
-        if (bucket !== chargeBucket.current) {
-          chargeBucket.current = bucket
-          setCharge(bucket)
-        }
-        if (fraction >= 1) {
-          progress.current++
-          held.current = 0
-          chargeBucket.current = 0
-          setCharge(0)
-          setStep(progress.current)
-          if (progress.current === planet.trail.length) onReward(`${planet.id}_trail`, 50)
-        }
-      } else if (held.current > 0) {
-        held.current = 0
-        chargeBucket.current = 0
-        setCharge(0)
-      }
-    }
-    for (let i = 0; i < planet.surveys.length; i++) {
-      if (surveyed.current & (1 << i)) continue
-      const [x, z] = planet.surveys[i]
-      const dx = player.position.x - x
-      const dz = player.position.z - z
-      if (dx * dx + dz * dz > 1.8) continue
-      surveyed.current |= 1 << i
-      setSurveyMask(surveyed.current)
-      if (surveyed.current === (1 << planet.surveys.length) - 1) onReward(`${planet.id}_survey`, 30)
-    }
-  })
-
-  const next = planet.trail[step]
-  const discoveries = planet.surveys.filter((_, i) => surveyMask & (1 << i)).length
   return (
     <group name={`region-${planet.id}`}>
-      {planet.id === 'terre' ? <EarthLandscape /> : <PlanetLandscape variant={planet.id} />}
-      <group position={[-3.2, 0, -10]} rotation={[0, Math.PI, 0]}>
-        <mesh position={[0, 0.8, 0]}>
-          <cylinderGeometry args={[0.07, 0.09, 1.6, 8]} />
+      {isEarth ? <EarthLandscape /> : <PlanetLandscape variant={planet.id} />}
+
+      {/* Panneau de bienvenue / orientation discret */}
+      <group position={[0, 0, isEarth ? -12 : -13]} rotation={[0, Math.PI, 0]}>
+        <mesh position={[-2.2, 0.9, 0]}>
+          <cylinderGeometry args={[0.07, 0.09, 1.8, 8]} />
           <meshStandardMaterial color="#5c4330" />
         </mesh>
-        <mesh position={[0, 1.65, 0]}>
-          <boxGeometry args={[3.3, 1.05, 0.12]} />
-          <meshStandardMaterial color="#263b3c" />
+        <mesh position={[2.2, 0.9, 0]}>
+          <cylinderGeometry args={[0.07, 0.09, 1.8, 8]} />
+          <meshStandardMaterial color="#5c4330" />
         </mesh>
-        <Text position={[0, 1.96, 0.07]} fontSize={0.22} color={planet.color} anchorX="center">
+        <mesh position={[0, 1.75, 0]}>
+          <boxGeometry args={[5.2, 1.1, 0.14]} />
+          <meshStandardMaterial color="#1f2d2e" roughness={0.6} />
+        </mesh>
+        <Text position={[0, 2.02, 0.08]} fontSize={0.28} color={planet.color} anchorX="center">
           {planet.name.toUpperCase()} · {planet.region.toUpperCase()}
         </Text>
-        <Text position={[0, 1.65, 0.07]} fontSize={0.15} color="#ecf5d8" anchorX="center">
-          {planet.trailName} {step}/{planet.trail.length}
-        </Text>
-        <Text position={[0, 1.4, 0.07]} fontSize={0.15} color="#ecf5d8" anchorX="center">
-          {planet.surveyName} {discoveries}/{planet.surveys.length}
+        <Text position={[0, 1.62, 0.08]} fontSize={0.17} color="#ecf5d8" anchorX="center">
+          {isEarth
+            ? "← Ouest : Collecte d'Orbes (+DLX)   ·   Est : Stand de Tir (+DLX) →"
+            : 'Exploration libre à ciel ouvert'}
         </Text>
       </group>
-      {planet.trail.map(([x, z], i) => (
-        <mesh key={i} rotation={[-Math.PI / 2, 0, 0]} position={[x, 0.035, z]}>
-          <ringGeometry args={[0.9, 1.04, 32]} />
-          <meshBasicMaterial color={i < step ? planet.color : i === step ? '#ffe39a' : '#66866b'} />
-        </mesh>
-      ))}
-      {next && (
-        <group position={[next[0], 1.35, next[1]]}>
-          <mesh ref={ring}>
-            <torusGeometry args={[0.68, 0.035, 6, 32]} />
-            <meshStandardMaterial color="#ffe39a" emissive="#dba844" emissiveIntensity={0.8} />
-          </mesh>
-          <Text position={[0, 0.98, 0]} fontSize={0.2} color="#ffe9ad" anchorX="center">
-            {step + 1} / {planet.trail.length}{planet.holdSeconds > 0 ? ` · ${charge}%` : ''}
-          </Text>
-        </group>
+
+      {/* Vrais défis à l'air libre sur la planète Terre (espacés de 48 m) */}
+      {isEarth && (
+        <>
+          <MiniGame1
+            playerRef={playerRef}
+            cooldownUntilRef={cooldownUntilRef}
+            startSignal={collecteStartSignal}
+            origin={EARTH_COLLECTE_ORIGIN}
+            openAir
+            hideReturnPortal
+            onHudUpdate={onCollecteHudUpdate}
+            onFinishRun={onFinishCollecte}
+            onRoundReward={onDelixReward}
+            onExit={onExit}
+          />
+          <MiniGame2
+            playerRef={playerRef}
+            cooldownUntilRef={cooldownUntilRef}
+            startSignal={tirStartSignal}
+            activeWeapon={activeWeapon}
+            origin={EARTH_TIR_ORIGIN}
+            openAir
+            hideReturnPortal
+            onFireShot={onFireShot}
+            onHudUpdate={onTirHudUpdate}
+            onFinishRun={onFinishTir}
+            onRoundReward={onDelixReward}
+            onExit={onExit}
+          />
+        </>
       )}
-      {planet.surveys.map(([x, z], i) => {
-        const found = Boolean(surveyMask & (1 << i))
-        return (
-          <group key={i} position={[x, 0, z]}>
-            <mesh position={[0, 0.15, 0]}>
-              <cylinderGeometry args={[0.3, 0.42, 0.3, 6]} />
-              <meshStandardMaterial color="#455563" />
-            </mesh>
-            <mesh position={[0, 0.55, 0]}>
-              <octahedronGeometry args={[0.28, 0]} />
-              <meshStandardMaterial color={found ? planet.color : '#f9d887'}
-                emissive={found ? planet.color : '#c68e38'} emissiveIntensity={found ? 0.25 : 0.65} />
-            </mesh>
-          </group>
-        )
-      })}
-      <Portal position={EARTH_RETURN_PORTAL} label="Hub MAMA" color="#65f5ef"
-        targetRef={playerRef} cooldownUntilRef={cooldownUntilRef} onEnter={onExit} />
+
+      <Portal
+        position={returnPortal}
+        label="Hub MAMA"
+        color="#65f5ef"
+        targetRef={playerRef}
+        cooldownUntilRef={cooldownUntilRef}
+        onEnter={onExit}
+      />
     </group>
   )
 }

@@ -45,6 +45,9 @@ export interface MiniGame2Props {
   cooldownUntilRef: RefObject<number>
   startSignal: number
   activeWeapon: RangedWeaponStats
+  origin?: [number, number, number]
+  openAir?: boolean
+  hideReturnPortal?: boolean
   onFireShot?: () => void
   onHudUpdate: (state: MiniGame2HudState) => void
   onFinishRun?: (score: number) => void
@@ -52,6 +55,7 @@ export interface MiniGame2Props {
   onExit: () => void
 }
 
+const DEFAULT_ORIGIN: [number, number, number] = [0, 0, 0]
 const HIT_ANIM_DURATION = 0.24
 const TRACER_POOL_SIZE = 6
 const TRACER_DURATION = 0.14
@@ -121,6 +125,9 @@ export function MiniGame2({
   cooldownUntilRef,
   startSignal,
   activeWeapon,
+  origin = DEFAULT_ORIGIN,
+  openAir = false,
+  hideReturnPortal = false,
   onFireShot,
   onHudUpdate,
   onFinishRun,
@@ -237,20 +244,25 @@ export function MiniGame2({
   const spawnTracer = useCallback((endX: number, endY: number, endZ: number) => {
     const weapon = weaponRef.current
     const player = playerRef.current
-    const px = player ? player.position.x : 0
-    const pz = player ? player.position.z : 1.5
-    const py = player ? player.position.y + 1.32 : 1.32
+    const px = (player ? player.position.x : origin[0]) - origin[0]
+    const pz = (player ? player.position.z : origin[2] + 1.5) - origin[2]
+    const py = (player ? player.position.y + 1.32 : origin[1] + 1.32) - origin[1]
     const yaw = player ? player.rotation.y : 0
 
-    // Départ approximatif du canon en main droite
+    // Départ approximatif du canon en main droite (en coordonnées locales du groupe)
     tmpStart.set(px - Math.cos(yaw) * 0.28 + Math.sin(yaw) * 0.45, py, pz + Math.sin(yaw) * 0.28 + Math.cos(yaw) * 0.45)
 
+    // event.point est en espace monde -> conversion vers le repère local
+    const localEndX = endX - origin[0]
+    const localEndY = endY - origin[1]
+    const localEndZ = endZ - origin[2]
+
     // Légère dispersion selon la précision de l'arme
-    const spread = weapon.spreadRad * (Math.hypot(endX - tmpStart.x, endZ - tmpStart.z) * 0.5)
+    const spread = weapon.spreadRad * (Math.hypot(localEndX - tmpStart.x, localEndZ - tmpStart.z) * 0.5)
     tmpEnd.set(
-      endX + (Math.random() - 0.5) * spread,
-      endY + (Math.random() - 0.5) * spread,
-      endZ,
+      localEndX + (Math.random() - 0.5) * spread,
+      localEndY + (Math.random() - 0.5) * spread,
+      localEndZ,
     )
 
     const idx = tracerCursorRef.current % TRACER_POOL_SIZE
@@ -277,7 +289,7 @@ export function MiniGame2({
       playPistolShot(!weapon.isStandard)
     }
     onFireShot?.()
-  }, [onFireShot, playerRef])
+  }, [onFireShot, origin, playerRef])
 
   const startRound = useCallback(() => {
     phaseRef.current = 'playing'
@@ -532,8 +544,8 @@ export function MiniGame2({
     // Socle lumineux START / REJOUER
     if (currentPhase === 'ready' || currentPhase === 'won' || currentPhase === 'lost') {
       if (entityPos && performance.now() >= padCooldownUntilRef.current) {
-        const dx = entityPos.x - MG2_START_PAD_POS[0]
-        const dz = entityPos.z - MG2_START_PAD_POS[2]
+        const dx = entityPos.x - origin[0] - MG2_START_PAD_POS[0]
+        const dz = entityPos.z - origin[2] - MG2_START_PAD_POS[2]
         if (dx * dx + dz * dz <= MG2_START_PAD_RADIUS_SQ) {
           startRound()
         }
@@ -594,24 +606,50 @@ export function MiniGame2({
   const targetsActive = phase === 'playing'
 
   return (
-    <group name="stand-de-tir">
-      <DestinationIdentity destination="tir" halfWidth={9.84} centerZ={5.6} wallLength={27} height={5.2} />
+    <group name="stand-de-tir" position={origin}>
+      {!openAir && (
+        <DestinationIdentity destination="tir" halfWidth={9.84} centerZ={5.6} wallLength={27} height={5.2} />
+      )}
       {/* === 1. SOL DU STAND DE TIR & COULOIRS DE PROFONDEUR === */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.004, 5.6]}>
-        <planeGeometry args={[20, 27]} />
-        <meshStandardMaterial
-          map={floorTex.map}
-          roughnessMap={floorTex.roughnessMap}
-          bumpMap={floorTex.bumpMap}
-          bumpScale={0.02}
-          roughness={1}
-          metalness={0.35}
-        />
-      </mesh>
+      {!openAir && (
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.004, 5.6]}>
+          <planeGeometry args={[20, 27]} />
+          <meshStandardMaterial
+            map={floorTex.map}
+            roughnessMap={floorTex.roughnessMap}
+            bumpMap={floorTex.bumpMap}
+            bumpScale={0.02}
+            roughness={1}
+            metalness={0.35}
+          />
+        </mesh>
+      )}
+      {openAir && (
+        <group position={[7.6, 0, 0.2]} rotation={[0, Math.PI + 0.32, 0]} name="tir-open-sign">
+          <mesh position={[-2.0, 1.3, 0]}>
+            <cylinderGeometry args={[0.08, 0.1, 2.6, 8]} />
+            <meshStandardMaterial color="#4e3524" roughness={0.85} />
+          </mesh>
+          <mesh position={[2.0, 1.3, 0]}>
+            <cylinderGeometry args={[0.08, 0.1, 2.6, 8]} />
+            <meshStandardMaterial color="#4e3524" roughness={0.85} />
+          </mesh>
+          <mesh position={[0, 2.25, 0]}>
+            <boxGeometry args={[4.8, 0.95, 0.16]} />
+            <meshStandardMaterial color="#0f172a" roughness={0.4} metalness={0.4} />
+          </mesh>
+          <Text position={[0, 2.4, 0.1]} fontSize={0.3} color="#c084fc" anchorX="center">
+            STAND DE TIR
+          </Text>
+          <Text position={[0, 2.04, 0.1]} fontSize={0.18} color="#fbbf24" anchorX="center">
+            Pistolet (1) · Arbalète (2) · +DLX
+          </Text>
+        </group>
+      )}
 
       {/* Lignes de profondeur (7m, 12m, 16m) */}
       {[7.5, 12.1, 16.6].map((z, i) => (
-        <mesh key={z} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.009, z]}>
+        <mesh key={z} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.024, z]}>
           <planeGeometry args={[17.5, 0.1]} />
           <meshStandardMaterial
             color={i === 2 ? '#f472b6' : i === 1 ? '#a855f7' : '#38bdf8'}
@@ -621,25 +659,43 @@ export function MiniGame2({
         </mesh>
       ))}
 
-      {/* === 2. ENCEINTE FERMÉE DU POLYGONE === */}
-      <ArchitecturalWall position={[0, 0, 19]} width={20} height={5.2} rotationY={Math.PI} ledColor="#a855f7" />
-      <ArchitecturalWall position={[-10, 0, 5.6]} width={27} height={5.2} rotationY={Math.PI * 0.5} ledColor="#a855f7" />
-      <ArchitecturalWall position={[10, 0, 5.6]} width={27} height={5.2} rotationY={-Math.PI * 0.5} ledColor="#a855f7" />
-      <WindowBayWall position={[0, 0, -7.8]} width={20} height={5.2} rotationY={0} ledColor="#c084fc" bayCount={4} />
+      {/* === 2. ENCEINTE FERMÉE DU POLYGONE (uniquement hors mode air libre) === */}
+      {!openAir && (
+        <>
+          <ArchitecturalWall position={[0, 0, 19]} width={20} height={5.2} rotationY={Math.PI} ledColor="#a855f7" />
+          <ArchitecturalWall position={[-10, 0, 5.6]} width={27} height={5.2} rotationY={Math.PI * 0.5} ledColor="#a855f7" />
+          <ArchitecturalWall position={[10, 0, 5.6]} width={27} height={5.2} rotationY={-Math.PI * 0.5} ledColor="#a855f7" />
+          <WindowBayWall position={[0, 0, -7.8]} width={20} height={5.2} rotationY={0} ledColor="#c084fc" bayCount={4} />
 
-      {/* Poutres acoustiques hautes pour la sensation de vrai stand couvert */}
-      {[1, 6, 11, 16].map((bz) => (
-        <mesh key={bz} position={[0, 5.05, bz]}>
-          <boxGeometry args={[20, 0.28, 0.34]} />
-          <meshStandardMaterial
-            color="#1e293b"
-            map={metalTex.map}
-            roughnessMap={metalTex.roughnessMap}
-            roughness={1}
-            metalness={0.85}
-          />
-        </mesh>
-      ))}
+          {/* Poutres acoustiques hautes pour la sensation de vrai stand couvert */}
+          {[1, 6, 11, 16].map((bz) => (
+            <mesh key={bz} position={[0, 5.05, bz]}>
+              <boxGeometry args={[20, 0.28, 0.34]} />
+              <meshStandardMaterial
+                color="#1e293b"
+                map={metalTex.map}
+                roughnessMap={metalTex.roughnessMap}
+                roughness={1}
+                metalness={0.85}
+              />
+            </mesh>
+          ))}
+        </>
+      )}
+
+      {/* Poteaux support du tableau de précision en mode air libre */}
+      {openAir && (
+        <>
+          <mesh position={[-1.9, 1.9, 18.62]}>
+            <cylinderGeometry args={[0.1, 0.12, 3.8, 8]} />
+            <meshStandardMaterial color="#4e3524" roughness={0.85} />
+          </mesh>
+          <mesh position={[1.9, 1.9, 18.62]}>
+            <cylinderGeometry args={[0.1, 0.12, 3.8, 8]} />
+            <meshStandardMaterial color="#4e3524" roughness={0.85} />
+          </mesh>
+        </>
+      )}
 
       {/* Paravent fond cliquable pour comptabiliser les tirs manqués */}
       <mesh position={[0, 2.6, 18.85]} rotation={[0, Math.PI, 0]} onClick={handleBackstopClick}>
@@ -809,14 +865,16 @@ export function MiniGame2({
       })}
 
       {/* Portail de retour vers le Hub */}
-      <Portal
-        position={MINIGAME2_RETURN_PORTAL_POS}
-        label="Retour Hub"
-        color="#a855f7"
-        targetRef={playerRef}
-        cooldownUntilRef={cooldownUntilRef}
-        onEnter={onExit}
-      />
+      {!hideReturnPortal && (
+        <Portal
+          position={MINIGAME2_RETURN_PORTAL_POS}
+          label="Retour Hub"
+          color="#a855f7"
+          targetRef={playerRef}
+          cooldownUntilRef={cooldownUntilRef}
+          onEnter={onExit}
+        />
+      )}
     </group>
   )
 }

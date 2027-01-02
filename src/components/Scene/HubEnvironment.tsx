@@ -1,13 +1,18 @@
 import { ContactShadows } from '@react-three/drei'
 import { ProceduralSky } from '../../procedural/ProceduralSky'
 
+export interface HubEnvironmentProps {
+  fogNear?: number
+  fogFar?: number
+}
+
 // Fond, ciel procédural, brouillard et ombres douces figées (sans sol/grille infinie hors des murs)
-export function HubEnvironment() {
+export function HubEnvironment({ fogNear = 12, fogFar = 46 }: HubEnvironmentProps) {
   return (
     <group name="hub-environment">
-      {/* Couleur de fond et brouillard partagés entre Hub, Collecte d'Orbes, Stand de Tir et Boutique */}
+      {/* Couleur de fond et brouillard partagés (distance étendue pour les planètes à air libre) */}
       <color attach="background" args={['#0b0e14']} />
-      <fog attach="fog" args={['#0b0e14', 12, 46]} />
+      <fog attach="fog" args={['#0b0e14', fogNear, fogFar]} />
 
       {/* Dôme de ciel atmosphérique procédural visible uniquement à travers les baies vitrées */}
       <ProceduralSky />
