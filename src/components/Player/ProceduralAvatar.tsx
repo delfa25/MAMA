@@ -15,7 +15,7 @@ import {
 } from 'three'
 import type { AvatarId } from '../../constants/avatars'
 import { getShopItem } from '../../data/shopCatalog'
-import { getProceduralTextureSet } from '../../procedural/textures'
+import { useProceduralTextureSet } from '../../procedural/useProceduralTextureSet'
 import { isRangedWeaponId, type RangedWeaponId } from '../../procedural/weaponStats'
 import { AvatarAttachments } from './AvatarAttachments'
 
@@ -297,8 +297,8 @@ export function ProceduralAvatar({
     avatarId === 'mama_self'
       ? ARCHETYPES.elf_male
       : (ARCHETYPES[avatarId] ?? ARCHETYPES.elf_male)
-  const fabricTex = useMemo(() => getProceduralTextureSet('fabric'), [])
-  const metalTex = useMemo(() => getProceduralTextureSet('brushedMetal'), [])
+  const fabricTex = useProceduralTextureSet('fabric')
+  const metalTex = useProceduralTextureSet('brushedMetal')
 
   // Refs hiérarchiques d'articulation
   const hipsRef = useRef<Group | null>(null)

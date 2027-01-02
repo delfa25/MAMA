@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { DoubleSide, InstancedMesh, Object3D, type MeshStandardMaterial } from 'three'
-import { getProceduralTextureSet } from './textures'
+import { useProceduralTextureSet } from './useProceduralTextureSet'
 
 export interface PillarFieldProps {
   positions: ReadonlyArray<readonly [number, number, number]>
@@ -21,8 +21,8 @@ export function PillarField({
   const ledRef = useRef<InstancedMesh | null>(null)
   const ledMatRef = useRef<MeshStandardMaterial | null>(null)
 
-  const plasterTex = useMemo(() => getProceduralTextureSet('plaster'), [])
-  const metalTex = useMemo(() => getProceduralTextureSet('brushedMetal'), [])
+  const plasterTex = useProceduralTextureSet('plaster')
+  const metalTex = useProceduralTextureSet('brushedMetal')
 
   useEffect(() => {
     const dummy = new Object3D()
@@ -128,8 +128,8 @@ export function ArchitecturalWall({
   rotationY = 0,
   ledColor = '#00f0ff',
 }: ArchitecturalWallProps) {
-  const plasterTex = useMemo(() => getProceduralTextureSet('plaster'), [])
-  const metalTex = useMemo(() => getProceduralTextureSet('brushedMetal'), [])
+  const plasterTex = useProceduralTextureSet('plaster')
+  const metalTex = useProceduralTextureSet('brushedMetal')
 
   return (
     <group position={position} rotation={[0, rotationY, 0]}>
@@ -196,8 +196,8 @@ export function WindowBayWall({
   bayCount = 5,
   lowWallHeight = 0.72,
 }: WindowBayWallProps) {
-  const plasterTex = useMemo(() => getProceduralTextureSet('plaster'), [])
-  const metalTex = useMemo(() => getProceduralTextureSet('brushedMetal'), [])
+  const plasterTex = useProceduralTextureSet('plaster')
+  const metalTex = useProceduralTextureSet('brushedMetal')
 
   const mullionPositions = useMemo(() => {
     const arr: number[] = []

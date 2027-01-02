@@ -11,7 +11,7 @@ import {
   type Group,
   type MeshStandardMaterial,
 } from 'three'
-import { getProceduralTextureSet } from './textures'
+import { useProceduralTextureSet } from './useProceduralTextureSet'
 
 // Géométries de plante partagées (pot LatheGeometry + 3 tiges courbées TubeGeometry)
 let plantGeoCache: {
@@ -119,8 +119,8 @@ export function ProceduralSofa({
   rotationY: number
   onSitClick?: () => void
 }) {
-  const fabricTex = useMemo(() => getProceduralTextureSet('fabric'), [])
-  const metalTex = useMemo(() => getProceduralTextureSet('brushedMetal'), [])
+  const fabricTex = useProceduralTextureSet('fabric')
+  const metalTex = useProceduralTextureSet('brushedMetal')
 
   const handleClick = (event: ThreeEvent<MouseEvent>) => {
     if (!onSitClick) return
@@ -262,8 +262,8 @@ export function ProceduralArmchair({
   accentColor?: string
   onSitClick?: () => void
 }) {
-  const fabricTex = useMemo(() => getProceduralTextureSet('fabric'), [])
-  const metalTex = useMemo(() => getProceduralTextureSet('brushedMetal'), [])
+  const fabricTex = useProceduralTextureSet('fabric')
+  const metalTex = useProceduralTextureSet('brushedMetal')
 
   const handleClick = (event: ThreeEvent<MouseEvent>) => {
     if (!onSitClick) return
@@ -382,7 +382,7 @@ export function ProceduralCoffeeTable({
   scale?: number
 }) {
   const flameMatRef = useRef<MeshStandardMaterial | null>(null)
-  const metalTex = useMemo(() => getProceduralTextureSet('brushedMetal'), [])
+  const metalTex = useProceduralTextureSet('brushedMetal')
   const elapsedRef = useRef(0)
 
   useEffect(() => {
@@ -442,7 +442,7 @@ export function ProceduralCoffeeTable({
 }
 
 export function ProceduralFloorLamp({ position }: { position: [number, number, number] }) {
-  const metalTex = useMemo(() => getProceduralTextureSet('brushedMetal'), [])
+  const metalTex = useProceduralTextureSet('brushedMetal')
   return (
     <group position={position} name="procedural-floor-lamp">
       <mesh position={[0, 0.04, 0]}>

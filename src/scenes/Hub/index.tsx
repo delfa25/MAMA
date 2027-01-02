@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
+import { MeshReflectorMaterial } from '@react-three/drei'
+import { useXR } from '@react-three/xr'
 import {
   CanvasTexture,
   DoubleSide,
@@ -15,7 +17,8 @@ import { PlazaInlay } from './PlazaInlay'
 import { PlazaEmblem } from './PlazaEmblem'
 import { LoungeSigns } from './LoungeSigns'
 import { PLANETS } from '../../worlds/planets'
-import { getProceduralTextureSet } from '../../procedural/textures'
+import { useProceduralTextureSet } from '../../procedural/useProceduralTextureSet'
+import { useGraphicsQuality } from '../../state/graphicsQuality'
 import { ArchitecturalWall, PillarField, WindowBayWall } from '../../procedural/architecture'
 import {
   ProceduralArmchair,
@@ -150,13 +153,16 @@ function AmbientDust({
 
 // Salle d'attente symétrique (56×42) : 2 salons aux extrêmes, colonnades équidistantes, 3 portails alignés
 export function HubScene({ connectionStatus, playerCount, onSitFurniture }: HubSceneProps) {
+  const quality = useGraphicsQuality()
+  const isXRPresenting = useXR((state) => Boolean(state.session))
+  const useReflections = quality === 'high' && !isXRPresenting
   const spotMeshRef = useRef<InstancedMesh | null>(null)
   const statusMatRef = useRef<MeshBasicMaterial | null>(null)
 
-  const marbleTex = useMemo(() => getProceduralTextureSet('marble'), [])
-  const parquetTex = useMemo(() => getProceduralTextureSet('parquet'), [])
-  const fabricTex = useMemo(() => getProceduralTextureSet('fabric'), [])
-  const metalTex = useMemo(() => getProceduralTextureSet('brushedMetal'), [])
+  const marbleTex = useProceduralTextureSet('marble')
+  const parquetTex = useProceduralTextureSet('parquet')
+  const fabricTex = useProceduralTextureSet('fabric')
+  const metalTex = useProceduralTextureSet('brushedMetal')
 
   const statusCanvas = useMemo(() => {
     const c = document.createElement('canvas')
@@ -225,14 +231,30 @@ export function HubScene({ connectionStatus, playerCount, onSitFurniture }: HubS
       {/* === 1. SOL MARBRÉ & AXES LUMINEUX VERS LES 3 PORTAILS === */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.004, HUB_CENTER_Z]}>
         <planeGeometry args={[hallWidth, hallDepth]} />
-        <meshStandardMaterial
-          map={marbleTex.map}
-          roughnessMap={marbleTex.roughnessMap}
-          bumpMap={marbleTex.bumpMap}
-          bumpScale={0.025}
-          roughness={1}
-          metalness={0.28}
-        />
+        {useReflections ? (
+          <MeshReflectorMaterial
+            map={marbleTex.map}
+            roughnessMap={marbleTex.roughnessMap}
+            bumpMap={marbleTex.bumpMap}
+            bumpScale={0.025}
+            roughness={0.32}
+            metalness={0.28}
+            mirror={0.2}
+            resolution={256}
+            blur={[256, 128]}
+            mixBlur={1}
+            mixStrength={0.32}
+          />
+        ) : (
+          <meshStandardMaterial
+            map={marbleTex.map}
+            roughnessMap={marbleTex.roughnessMap}
+            bumpMap={marbleTex.bumpMap}
+            bumpScale={0.025}
+            roughness={1}
+            metalness={0.28}
+          />
+        )}
       </mesh>
 
       {/* Guides lumineux vers la boutique et les mondes. */}

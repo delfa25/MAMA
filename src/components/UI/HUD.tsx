@@ -4,6 +4,7 @@ import type { JoystickState } from '../Player/AvatarController'
 import type { EmoteId } from '../Player/AvatarModel'
 import type { ConnectionStatus } from '../../network/colyseusClient'
 import type { LeaderboardState } from '../../services/leaderboard'
+import type { GraphicsQuality } from '../../state/graphicsQuality'
 
 export type SceneId = 'hub' | 'collecte' | 'tir' | 'shop' | 'terre' | 'vesper' | 'nacre'
 
@@ -19,6 +20,8 @@ export interface HUDProps {
   isLeaderboardOpen: boolean
   isBagOpen: boolean
   isAccountOpen: boolean
+  isGraphicsSettingsOpen: boolean
+  graphicsQuality: GraphicsQuality
   accountEmail?: string | null
   delixBalance: number
   leaderboards: LeaderboardState
@@ -36,6 +39,8 @@ export interface HUDProps {
   onToggleLeaderboard: (open: boolean) => void
   onToggleBag: (open: boolean) => void
   onToggleAccount: (open: boolean) => void
+  onToggleGraphicsSettings: (open: boolean) => void
+  onGraphicsQualityChange: (quality: GraphicsQuality) => void
   onEnterVR: () => void
 }
 
@@ -159,6 +164,8 @@ export function HUD({
   isLeaderboardOpen,
   isBagOpen,
   isAccountOpen,
+  isGraphicsSettingsOpen,
+  graphicsQuality,
   accountEmail = null,
   delixBalance,
   leaderboards,
@@ -176,6 +183,8 @@ export function HUD({
   onToggleLeaderboard,
   onToggleBag,
   onToggleAccount,
+  onToggleGraphicsSettings,
+  onGraphicsQualityChange,
   onEnterVR,
 }: HUDProps) {
   const isMobile = useIsMobileTouch()
@@ -255,16 +264,24 @@ export function HUD({
         : 'Hors ligne'
 
   useEffect(() => {
-    if (!isTutorialOpen && !isLeaderboardOpen) return
+    if (!isTutorialOpen && !isLeaderboardOpen && !isGraphicsSettingsOpen) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         if (isTutorialOpen) onToggleTutorial(false)
         if (isLeaderboardOpen) onToggleLeaderboard(false)
+        if (isGraphicsSettingsOpen) onToggleGraphicsSettings(false)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [isTutorialOpen, isLeaderboardOpen, onToggleTutorial, onToggleLeaderboard])
+  }, [
+    isTutorialOpen,
+    isLeaderboardOpen,
+    isGraphicsSettingsOpen,
+    onToggleTutorial,
+    onToggleLeaderboard,
+    onToggleGraphicsSettings,
+  ])
 
   return (
     <>
@@ -520,6 +537,33 @@ export function HUD({
             }}
           >
             ? Tutoriel
+          </button>
+          <button
+            type="button"
+            aria-label="Paramètres graphiques"
+            aria-pressed={isGraphicsSettingsOpen}
+            title="Paramètres graphiques"
+            onClick={() => {
+              const next = !isGraphicsSettingsOpen
+              onToggleTutorial(false)
+              onToggleLeaderboard(false)
+              onToggleBag(false)
+              onToggleAccount(false)
+              onToggleGraphicsSettings(next)
+            }}
+            style={{
+              pointerEvents: 'auto',
+              width: 36,
+              height: 36,
+              borderRadius: '8px',
+              border: '1px solid rgba(148, 163, 184, 0.45)',
+              background: isGraphicsSettingsOpen ? 'rgba(0, 240, 255, 0.2)' : 'rgba(11, 14, 20, 0.78)',
+              color: '#e2e8f0',
+              fontSize: '17px',
+              cursor: 'pointer',
+            }}
+          >
+            ⚙
           </button>
         </div>
 
@@ -797,6 +841,92 @@ export function HUD({
             >
               Fermer
             </button>
+          </div>
+        </div>
+      )}
+
+      {isGraphicsSettingsOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Paramètres graphiques"
+          onClick={() => onToggleGraphicsSettings(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(11, 14, 20, 0.72)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+            zIndex: 35,
+            fontFamily: 'system-ui, sans-serif',
+          }}
+        >
+          <div
+            onClick={(event) => event.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: '380px',
+              borderRadius: '12px',
+              background: '#0f172a',
+              border: '1px solid rgba(0, 240, 255, 0.55)',
+              color: '#f1f5f9',
+              padding: '20px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '14px',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h2 style={{ margin: 0, fontSize: '18px', color: '#00f0ff' }}>Graphismes</h2>
+              <button
+                type="button"
+                aria-label="Fermer les paramètres graphiques"
+                onClick={() => onToggleGraphicsSettings(false)}
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  color: '#94a3b8',
+                  fontSize: '20px',
+                  lineHeight: 1,
+                  cursor: 'pointer',
+                  padding: '2px 6px',
+                }}
+              >
+                ×
+              </button>
+            </div>
+            <label
+              htmlFor="graphics-quality"
+              style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '14px' }}
+            >
+              Qualité graphique
+              <select
+                id="graphics-quality"
+                value={graphicsQuality}
+                onChange={(event) => {
+                  if (event.target.value === 'low' || event.target.value === 'high') {
+                    onGraphicsQualityChange(event.target.value)
+                  }
+                }}
+                style={{
+                  padding: '10px',
+                  borderRadius: '7px',
+                  border: '1px solid rgba(148, 163, 184, 0.5)',
+                  background: '#111c30',
+                  color: '#f1f5f9',
+                  fontSize: '14px',
+                }}
+              >
+                <option value="low">Basse · fluidité (mobile / GPU modeste)</option>
+                <option value="high">Haute · rendu cinématographique</option>
+              </select>
+            </label>
+            <p style={{ margin: 0, color: '#94a3b8', fontSize: '12px', lineHeight: 1.5 }}>
+              Le mode Haute active les ombres, textures 1024 px, reflets et effets lumineux.
+              Post-traitement et reflets sont suspendus pendant une session WebXR.
+            </p>
           </div>
         </div>
       )}

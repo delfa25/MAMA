@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { Text } from '@react-three/drei'
 import { DoubleSide, type Group, type Mesh, type MeshStandardMaterial } from 'three'
 import { Portal } from '../../components/Scene/Portal'
 import { DestinationIdentity } from '../../components/Scene/DestinationIdentity'
 import { ArchitecturalWall, WindowBayWall } from '../../procedural/architecture'
-import { getProceduralTextureSet } from '../../procedural/textures'
+import { useProceduralTextureSet } from '../../procedural/useProceduralTextureSet'
 import { playGameStart, playLose, playOrbCollect, playWin } from '../../utils/sfx'
 import {
   COLLECTE_COVER_WALLS,
@@ -56,9 +56,9 @@ export function MiniGame1({
   const [phase, setPhase] = useState<MiniGame1Phase>('ready')
   const [wave, setWave] = useState<1 | 2>(1)
 
-  const marbleTex = useMemo(() => getProceduralTextureSet('marble'), [])
-  const metalTex = useMemo(() => getProceduralTextureSet('brushedMetal'), [])
-  const plasterTex = useMemo(() => getProceduralTextureSet('plaster'), [])
+  const marbleTex = useProceduralTextureSet('marble')
+  const metalTex = useProceduralTextureSet('brushedMetal')
+  const plasterTex = useProceduralTextureSet('plaster')
 
   const orbGroupRefs = useRef<(Group | null)[]>([])
   const orbHaloRefs = useRef<(Mesh | null)[]>([])

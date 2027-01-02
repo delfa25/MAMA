@@ -1,7 +1,7 @@
 import { useEffect, useMemo } from 'react'
 import { CanvasTexture, DoubleSide, SRGBColorSpace } from 'three'
 import type { LeaderboardState } from '../../services/leaderboard'
-import { getProceduralTextureSet } from '../../procedural/textures'
+import { useProceduralTextureSet } from '../../procedural/useProceduralTextureSet'
 
 export interface LeaderboardBoardProps {
   position: [number, number, number]
@@ -85,7 +85,7 @@ function drawBoard(canvas: HTMLCanvasElement, data: LeaderboardState): void {
 
 // Borne centrale double-face de classement (redessinée uniquement quand les scores changent)
 export function LeaderboardBoard({ position, leaderboards }: LeaderboardBoardProps) {
-  const metalTex = useMemo(() => getProceduralTextureSet('brushedMetal'), [])
+  const metalTex = useProceduralTextureSet('brushedMetal')
 
   const texture = useMemo(() => {
     const c = document.createElement('canvas')

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { useFrame, type ThreeEvent } from '@react-three/fiber'
+import { MeshReflectorMaterial } from '@react-three/drei'
+import { useXR } from '@react-three/xr'
 import {
   CanvasTexture,
   DoubleSide,
@@ -15,7 +17,8 @@ import { Portal } from '../../components/Scene/Portal'
 import { DestinationIdentity } from '../../components/Scene/DestinationIdentity'
 import { AvatarModel } from '../../components/Player/AvatarModel'
 import { AccessoryMesh, WeaponMesh } from '../../components/Player/AvatarAttachments'
-import { getProceduralTextureSet } from '../../procedural/textures'
+import { useProceduralTextureSet } from '../../procedural/useProceduralTextureSet'
+import { useGraphicsQuality } from '../../state/graphicsQuality'
 import { ArchitecturalWall, WindowBayWall } from '../../procedural/architecture'
 import {
   RARITY_COLORS,
@@ -460,11 +463,14 @@ export function ShopRoom({
   onExit,
 }: ShopRoomProps) {
   const [nearbyId, setNearbyId] = useState<string | null>(null)
+  const quality = useGraphicsQuality()
+  const isXRPresenting = useXR((state) => Boolean(state.session))
+  const useReflections = quality === 'high' && !isXRPresenting
   const nearbyIdRef = useRef<string | null>(null)
   const spotHousingRef = useRef<InstancedMesh | null>(null)
   const spotConeRef = useRef<InstancedMesh | null>(null)
-  const polishTex = useMemo(() => getProceduralTextureSet('darkPolish'), [])
-  const metalTex = useMemo(() => getProceduralTextureSet('brushedMetal'), [])
+  const polishTex = useProceduralTextureSet('darkPolish')
+  const metalTex = useProceduralTextureSet('brushedMetal')
 
   useEffect(() => {
     return () => {
@@ -530,14 +536,30 @@ export function ShopRoom({
       {/* Sol showroom agrandi sombre poli qui accroche l'HDRI */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.002, 6.45]}>
         <planeGeometry args={[37.2, 29.5]} />
-        <meshStandardMaterial
-          map={polishTex.map}
-          roughnessMap={polishTex.roughnessMap}
-          bumpMap={polishTex.bumpMap}
-          bumpScale={0.018}
-          roughness={1}
-          metalness={0.42}
-        />
+        {useReflections ? (
+          <MeshReflectorMaterial
+            map={polishTex.map}
+            roughnessMap={polishTex.roughnessMap}
+            bumpMap={polishTex.bumpMap}
+            bumpScale={0.018}
+            roughness={0.28}
+            metalness={0.42}
+            mirror={0.28}
+            resolution={320}
+            blur={[256, 128]}
+            mixBlur={1}
+            mixStrength={0.38}
+          />
+        ) : (
+          <meshStandardMaterial
+            map={polishTex.map}
+            roughnessMap={polishTex.roughnessMap}
+            bumpMap={polishTex.bumpMap}
+            bumpScale={0.018}
+            roughness={1}
+            metalness={0.42}
+          />
+        )}
       </mesh>
 
       {/* Enceinte showroom spacieuse (38 × 30) avec baie vitrée Nord */}

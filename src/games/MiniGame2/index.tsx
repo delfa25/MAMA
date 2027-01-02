@@ -15,7 +15,7 @@ import {
 import { Portal } from '../../components/Scene/Portal'
 import { DestinationIdentity } from '../../components/Scene/DestinationIdentity'
 import { ArchitecturalWall, WindowBayWall } from '../../procedural/architecture'
-import { getProceduralTextureSet } from '../../procedural/textures'
+import { useProceduralTextureSet } from '../../procedural/useProceduralTextureSet'
 import type { RangedWeaponStats } from '../../procedural/weaponStats'
 import {
   playCrossbowShot,
@@ -136,9 +136,9 @@ export function MiniGame2({
 }: MiniGame2Props) {
   const [phase, setPhase] = useState<MiniGame2Phase>('ready')
 
-  const floorTex = useMemo(() => getProceduralTextureSet('darkPolish'), [])
-  const plasterTex = useMemo(() => getProceduralTextureSet('plaster'), [])
-  const metalTex = useMemo(() => getProceduralTextureSet('brushedMetal'), [])
+  const floorTex = useProceduralTextureSet('darkPolish')
+  const plasterTex = useProceduralTextureSet('plaster')
+  const metalTex = useProceduralTextureSet('brushedMetal')
 
   const boardCanvas = useMemo(() => {
     const c = document.createElement('canvas')

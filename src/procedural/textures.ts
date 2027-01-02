@@ -14,7 +14,15 @@ export type ProceduralTextureKey =
   | 'brushedMetal'
   | 'darkPolish'
 
-const cache = new Map<ProceduralTextureKey, PBRTextureSet>()
+const cache = new Map<string, PBRTextureSet>()
+const BASE_SIZES: Record<ProceduralTextureKey, number> = {
+  marble: 512,
+  parquet: 512,
+  plaster: 256,
+  fabric: 256,
+  brushedMetal: 256,
+  darkPolish: 512,
+}
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0
@@ -57,8 +65,7 @@ function finalizeSet(
   return { map, roughnessMap, bumpMap }
 }
 
-function buildMarble(): PBRTextureSet {
-  const size = 512
+function buildMarble(size: number): PBRTextureSet {
   const [cc, cx] = makeCanvas(size)
   const [rc, rx] = makeCanvas(size)
   const [bc, bx] = makeCanvas(size)
@@ -131,14 +138,14 @@ function buildMarble(): PBRTextureSet {
   return finalizeSet(cc, rc, bc, 4, 3)
 }
 
-function buildParquet(): PBRTextureSet {
-  const size = 512
+function buildParquet(size: number): PBRTextureSet {
   const [cc, cx] = makeCanvas(size)
   const [rc, rx] = makeCanvas(size)
   const [bc, bx] = makeCanvas(size)
   const rand = mulberry32(9001)
 
   if (cx && rx && bx) {
+    const scale = size / 512
     cx.fillStyle = '#382518'
     cx.fillRect(0, 0, size, size)
     rx.fillStyle = '#9e9e9e' // ~0.62
@@ -150,36 +157,36 @@ function buildParquet(): PBRTextureSet {
     const rowH = size / rows
     for (let r = 0; r < rows; r++) {
       const y = r * rowH
-      const offset = (r % 2) * 128
+      const offset = (r % 2) * 128 * scale
       for (let col = -1; col < 3; col++) {
-        const x = col * 256 + offset
+        const x = col * 256 * scale + offset
         const warm = Math.floor(rand() * 28)
         cx.fillStyle = `rgb(${84 + warm}, ${55 + Math.floor(warm * 0.68)}, ${34 + Math.floor(warm * 0.44)})`
-        cx.fillRect(x + 2, y + 2, 252, rowH - 4)
+        cx.fillRect(x + 2 * scale, y + 2 * scale, 252 * scale, rowH - 4 * scale)
 
         const rough = 128 + Math.floor(rand() * 44)
         rx.fillStyle = `rgb(${rough}, ${rough}, ${rough})`
-        rx.fillRect(x + 2, y + 2, 252, rowH - 4)
+        rx.fillRect(x + 2 * scale, y + 2 * scale, 252 * scale, rowH - 4 * scale)
 
         // Grain de bois fin
         for (let g = 0; g < 10; g++) {
-          const gy = y + 4 + rand() * (rowH - 8)
+          const gy = y + (4 + rand() * (rowH - 8)) * scale
           cx.fillStyle = g % 2 === 0 ? 'rgba(24, 13, 6, 0.16)' : 'rgba(255, 210, 160, 0.04)'
-          cx.fillRect(x + 3, gy, 250, 1.2 + rand())
+          cx.fillRect(x + 3 * scale, gy, 250 * scale, (1.2 + rand()) * scale)
           bx.fillStyle = 'rgba(130, 130, 130, 0.35)'
-          bx.fillRect(x + 3, gy, 250, 1.2)
+          bx.fillRect(x + 3 * scale, gy, 250 * scale, 1.2 * scale)
         }
 
         // Chanfrein entre lames
         cx.strokeStyle = '#1f130b'
-        cx.lineWidth = 2.5
-        cx.strokeRect(x + 1, y + 1, 254, rowH - 2)
+        cx.lineWidth = 2.5 * scale
+        cx.strokeRect(x + scale, y + scale, 254 * scale, rowH - 2 * scale)
         bx.strokeStyle = '#383838'
-        bx.lineWidth = 3
-        bx.strokeRect(x + 1, y + 1, 254, rowH - 2)
+        bx.lineWidth = 3 * scale
+        bx.strokeRect(x + scale, y + scale, 254 * scale, rowH - 2 * scale)
         rx.strokeStyle = '#dcdcdc'
-        rx.lineWidth = 3
-        rx.strokeRect(x + 1, y + 1, 254, rowH - 2)
+        rx.lineWidth = 3 * scale
+        rx.strokeRect(x + scale, y + scale, 254 * scale, rowH - 2 * scale)
       }
     }
   }
@@ -187,8 +194,7 @@ function buildParquet(): PBRTextureSet {
   return finalizeSet(cc, rc, bc, 2, 2)
 }
 
-function buildPlaster(): PBRTextureSet {
-  const size = 256
+function buildPlaster(size: number): PBRTextureSet {
   const [cc, cx] = makeCanvas(size)
   const [rc, rx] = makeCanvas(size)
   const [bc, bx] = makeCanvas(size)
@@ -223,8 +229,7 @@ function buildPlaster(): PBRTextureSet {
   return finalizeSet(cc, rc, bc, 2, 1)
 }
 
-function buildFabric(): PBRTextureSet {
-  const size = 256
+function buildFabric(size: number): PBRTextureSet {
   const [cc, cx] = makeCanvas(size)
   const [rc, rx] = makeCanvas(size)
   const [bc, bx] = makeCanvas(size)
@@ -258,8 +263,7 @@ function buildFabric(): PBRTextureSet {
   return finalizeSet(cc, rc, bc, 3, 3)
 }
 
-function buildBrushedMetal(): PBRTextureSet {
-  const size = 256
+function buildBrushedMetal(size: number): PBRTextureSet {
   const [cc, cx] = makeCanvas(size)
   const [rc, rx] = makeCanvas(size)
   const [bc, bx] = makeCanvas(size)
@@ -292,8 +296,7 @@ function buildBrushedMetal(): PBRTextureSet {
   return finalizeSet(cc, rc, bc, 1, 1)
 }
 
-function buildDarkPolish(): PBRTextureSet {
-  const size = 512
+function buildDarkPolish(size: number): PBRTextureSet {
   const [cc, cx] = makeCanvas(size)
   const [rc, rx] = makeCanvas(size)
   const [bc, bx] = makeCanvas(size)
@@ -338,32 +341,37 @@ function buildDarkPolish(): PBRTextureSet {
 }
 
 // Singleton mis en cache : chaque jeu de textures PBR est généré une seule fois pour toute la session
-export function getProceduralTextureSet(key: ProceduralTextureKey): PBRTextureSet {
-  const existing = cache.get(key)
+export function getProceduralTextureSet(
+  key: ProceduralTextureKey,
+  quality: 'low' | 'high' = 'low',
+): PBRTextureSet {
+  const size = quality === 'high' ? 1024 : BASE_SIZES[key]
+  const cacheKey = `${key}:${size}`
+  const existing = cache.get(cacheKey)
   if (existing) return existing
 
   let created: PBRTextureSet
   switch (key) {
     case 'marble':
-      created = buildMarble()
+      created = buildMarble(size)
       break
     case 'parquet':
-      created = buildParquet()
+      created = buildParquet(size)
       break
     case 'plaster':
-      created = buildPlaster()
+      created = buildPlaster(size)
       break
     case 'fabric':
-      created = buildFabric()
+      created = buildFabric(size)
       break
     case 'brushedMetal':
-      created = buildBrushedMetal()
+      created = buildBrushedMetal(size)
       break
     case 'darkPolish':
-      created = buildDarkPolish()
+      created = buildDarkPolish(size)
       break
   }
 
-  cache.set(key, created)
+  cache.set(cacheKey, created)
   return created
 }

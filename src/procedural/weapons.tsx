@@ -1,6 +1,5 @@
-import { useMemo } from 'react'
 import { DoubleSide } from 'three'
-import { getProceduralTextureSet } from './textures'
+import { useProceduralTextureSet } from './useProceduralTextureSet'
 
 // Couteau tactique de survie 100 % procédural (arme de base Vesper / corps à corps)
 export function ProceduralKnifeMesh({
@@ -10,7 +9,7 @@ export function ProceduralKnifeMesh({
   accentColor?: string
   scale?: number
 }) {
-  const metalTex = useMemo(() => getProceduralTextureSet('brushedMetal'), [])
+  const metalTex = useProceduralTextureSet('brushedMetal')
   return (
     <group name="weapon-knife-standard" position={[0, 0.04 * scale, 0.02 * scale]} scale={scale}>
       {/* Manche */}
@@ -53,7 +52,7 @@ export function ProceduralPistolMesh({
   accentColor?: string
   scale?: number
 }) {
-  const metalTex = useMemo(() => getProceduralTextureSet('brushedMetal'), [])
+  const metalTex = useProceduralTextureSet('brushedMetal')
 
   return (
     <group
@@ -159,7 +158,7 @@ export function ProceduralCrossbowMesh({
   accentColor?: string
   scale?: number
 }) {
-  const metalTex = useMemo(() => getProceduralTextureSet('brushedMetal'), [])
+  const metalTex = useProceduralTextureSet('brushedMetal')
 
   return (
     <group

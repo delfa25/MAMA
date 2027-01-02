@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Canvas } from '@react-three/fiber'
 import { XR, createXRStore } from '@react-three/xr'
 import { ACESFilmicToneMapping, type Group } from 'three'
@@ -97,6 +97,12 @@ import {
 import { loadAvatarId, saveAvatarId, type AvatarId } from './constants/avatars'
 import { getShopItem } from './data/shopCatalog'
 import {
+  loadGraphicsQuality,
+  saveGraphicsQuality,
+  type GraphicsQuality,
+  updateActiveGraphicsQuality,
+} from './state/graphicsQuality'
+import {
   addDelix,
   addOwnedItem,
   applyTradeSwap,
@@ -128,6 +134,11 @@ import {
 } from './services/leaderboard'
 
 const store = createXRStore()
+const GraphicsQualityEffects = lazy(() =>
+  import('./components/Scene/GraphicsQualityEffects').then((module) => ({
+    default: module.GraphicsQualityEffects,
+  })),
+)
 
 const TELEPORT_COOLDOWN_MS = 1000
 const FADE_HALF_DURATION_MS = 90 // 180 ms total (90 ms fermeture + 90 ms ouverture)
@@ -183,6 +194,9 @@ function getArrivalSpawn(from: SceneId, to: SceneId): { pos: [number, number, nu
 
 export default function App() {
   const [touchDevice] = useState(() => window.matchMedia('(pointer: coarse)').matches)
+  const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQuality>(() =>
+    loadGraphicsQuality(touchDevice),
+  )
   const [activeScene, setActiveScene] = useState<SceneId>('hub')
   const activePlanet = getPlanet(activeScene)
   const [isFading, setIsFading] = useState(false)
@@ -190,6 +204,7 @@ export default function App() {
   const [isLeaderboardOpen, setIsLeaderboardOpen] = useState(false)
   const [isBagOpen, setIsBagOpen] = useState(false)
   const [isAccountOpen, setIsAccountOpen] = useState(false)
+  const [isGraphicsSettingsOpen, setIsGraphicsSettingsOpen] = useState(false)
   const [authToken, setAuthToken] = useState<string | null>(() => loadStoredAuthToken())
   const [account, setAccount] = useState<AccountProfile | null>(() => loadStoredAccount())
   const [isAuthChecking, setIsAuthChecking] = useState<boolean>(() => Boolean(loadStoredAuthToken()))
@@ -445,6 +460,16 @@ export default function App() {
     [showToast],
   )
 
+  const handleGraphicsQualityChange = (quality: GraphicsQuality) => {
+    saveGraphicsQuality(quality)
+    updateActiveGraphicsQuality(quality)
+    setGraphicsQuality(quality)
+  }
+
+  useEffect(() => {
+    updateActiveGraphicsQuality(graphicsQuality)
+  }, [graphicsQuality])
+
   // Raccourcis I / Tab pour ouvrir/fermer le Sac (désactivés quand le chat ou une autre modale est actif)
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -461,6 +486,7 @@ export default function App() {
         event.preventDefault()
         setIsTutorialOpen(false)
         setIsLeaderboardOpen(false)
+        setIsGraphicsSettingsOpen(false)
         setIsBagOpen((prev) => !prev)
       }
     }
@@ -1018,7 +1044,13 @@ export default function App() {
   }, [])
 
   const tradeBlocking = activeTrade !== null
-  const modalsOpen = isTutorialOpen || isLeaderboardOpen || isBagOpen || isAccountOpen || tradeBlocking
+  const modalsOpen =
+    isTutorialOpen ||
+    isLeaderboardOpen ||
+    isBagOpen ||
+    isAccountOpen ||
+    isGraphicsSettingsOpen ||
+    tradeBlocking
   const shortcutsDisabled = modalsOpen || isChatFocused
   const localChatBubble = networkSnapshot.sessionId
     ? (activeBubbles[networkSnapshot.sessionId] ?? null)
@@ -1081,6 +1113,8 @@ export default function App() {
         isLeaderboardOpen={isLeaderboardOpen}
         isBagOpen={isBagOpen}
         isAccountOpen={isAccountOpen}
+        isGraphicsSettingsOpen={isGraphicsSettingsOpen}
+        graphicsQuality={graphicsQuality}
         accountEmail={account?.email ?? null}
         delixBalance={economy.delix}
         leaderboards={mergedLeaderboards}
@@ -1098,6 +1132,8 @@ export default function App() {
         onToggleLeaderboard={setIsLeaderboardOpen}
         onToggleBag={setIsBagOpen}
         onToggleAccount={setIsAccountOpen}
+        onToggleGraphicsSettings={setIsGraphicsSettingsOpen}
+        onGraphicsQualityChange={handleGraphicsQualityChange}
         onEnterVR={() => void store.enterVR()}
       />
 
@@ -1272,14 +1308,37 @@ export default function App() {
       />
 
       <Canvas
-        dpr={touchDevice ? [1, 1.25] : [1, 1.5]}
+        dpr={
+          graphicsQuality === 'high'
+            ? [1, 2]
+            : touchDevice
+              ? [1, 1.25]
+              : [1, 1.5]
+        }
         camera={{ position: [0, 2.8, 17.7], fov: 60 }}
-        gl={{ toneMapping: ACESFilmicToneMapping, antialias: !touchDevice }}
+        gl={{
+          toneMapping: ACESFilmicToneMapping,
+          antialias: !touchDevice,
+        }}
+        shadows={graphicsQuality === 'high'}
         style={{ touchAction: 'none' }}
       >
         <XR store={store}>
-          <Lighting />
+          {graphicsQuality === 'high' && (
+            <Suspense fallback={null}>
+              <GraphicsQualityEffects
+                quality={graphicsQuality}
+                sceneRevision={`${activeScene}:${networkSnapshot.playerCount}:${networkSnapshot.droppedItems.length}`}
+              />
+            </Suspense>
+          )}
+          <Lighting
+            quality={graphicsQuality}
+            sceneRevision={`${activeScene}:${networkSnapshot.playerCount}:${networkSnapshot.droppedItems.length}`}
+          />
           <HubEnvironment
+            quality={graphicsQuality}
+            activeScene={activeScene}
             fogNear={
               activeScene === 'vesper'
                 ? 55
