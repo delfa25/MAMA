@@ -37,7 +37,12 @@ import {
   HUB_SEATS,
   type SeatSpot,
 } from './scenes/Hub/hubLayout'
-import { AvatarController, type EmoteTrigger, type JoystickState } from './components/Player/AvatarController'
+import {
+  AvatarController,
+  type EmoteTrigger,
+  type JoystickState,
+  type MovementPosture,
+} from './components/Player/AvatarController'
 import type { AvatarAnim, EmoteId } from './components/Player/AvatarModel'
 import { CameraRig } from './components/Player/CameraRig'
 import { RemotePlayers } from './components/Player/RemotePlayers'
@@ -216,6 +221,8 @@ export default function App() {
   const [emoteTrigger, setEmoteTrigger] = useState<EmoteTrigger | null>(null)
   const [isMuted, setIsMuted] = useState<boolean>(() => isSfxMuted())
   const [sprintToggled, setSprintToggled] = useState(false)
+  const [movementPosture, setMovementPosture] = useState<MovementPosture>('stand')
+  const [jumpTrigger, setJumpTrigger] = useState(0)
   const [nickname, setNickname] = useState<string>(() => loadNickname())
   const [playerColor, setPlayerColor] = useState<string>(() => loadPlayerColor())
   const [economy, setEconomy] = useState<EconomyState>(() => loadEconomyState(loadAvatarId()))
@@ -756,8 +763,8 @@ export default function App() {
   }, [account, activeScene, authToken])
 
   const handleMoveSample = useCallback(
-    (x: number, z: number, rotY: number, anim: AvatarAnim, seatId = '') => {
-      networkClientRef.current?.sendMove(x, z, rotY, anim, seatId)
+    (x: number, z: number, rotY: number, anim: AvatarAnim, seatId = '', jumpY = 0) => {
+      networkClientRef.current?.sendMove(x, z, rotY, anim, seatId, jumpY)
       if (activeSceneRef.current === 'terre') {
         const nextZone: 'explore' | 'collecte' | 'tir' =
           x < -10 && z > -2 && z < 28
@@ -1120,6 +1127,7 @@ export default function App() {
         leaderboards={mergedLeaderboards}
         isMuted={isMuted}
         sprintToggled={sprintToggled}
+        movementPosture={movementPosture}
         disableEmoteShortcuts={shortcutsDisabled || isShootingActive}
         nickname={nickname}
         connectionStatus={networkSnapshot.status}
@@ -1127,6 +1135,8 @@ export default function App() {
         onChangeNickname={handleChangeNickname}
         onTriggerEmote={handleTriggerEmote}
         onToggleSprint={() => setSprintToggled((prev) => !prev)}
+        onMovementPostureChange={setMovementPosture}
+        onJump={() => setJumpTrigger((current) => current + 1)}
         onToggleMute={handleToggleMute}
         onToggleTutorial={setIsTutorialOpen}
         onToggleLeaderboard={setIsLeaderboardOpen}
@@ -1481,6 +1491,9 @@ export default function App() {
             cameraYawRef={cameraYawRef}
             isRunningRef={isRunningRef}
             sprintToggled={sprintToggled}
+            movementPosture={movementPosture}
+            onMovementPostureChange={setMovementPosture}
+            jumpTrigger={jumpTrigger}
             isChatFocused={shortcutsDisabled}
             chatBubble={localChatBubble}
             emoteTrigger={emoteTrigger}

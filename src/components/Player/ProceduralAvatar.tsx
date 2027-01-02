@@ -18,9 +18,20 @@ import { getShopItem } from '../../data/shopCatalog'
 import { useProceduralTextureSet } from '../../procedural/useProceduralTextureSet'
 import { isRangedWeaponId, type RangedWeaponId } from '../../procedural/weaponStats'
 import { AvatarAttachments } from './AvatarAttachments'
+import { AVATAR_HAND_ANCHOR_QUATERNION } from './avatarHandAnchor'
 
 export type EmoteId = 'wave' | 'dance' | 'cheer'
-export type AvatarAnim = 'idle' | 'walk' | 'run' | 'sit' | EmoteId
+export type AvatarAnim =
+  | 'idle'
+  | 'walk'
+  | 'run'
+  | 'sit'
+  | 'crouch'
+  | 'crouch_walk'
+  | 'crawl'
+  | 'crawl_move'
+  | 'jump'
+  | EmoteId
 export type AnimState = AvatarAnim
 
 export interface ProceduralAvatarProps {
@@ -205,6 +216,10 @@ interface SharedGeometries {
   ear: ConeGeometry
   belt: CylinderGeometry
   collar: CylinderGeometry
+  iris: SphereGeometry
+  pupil: SphereGeometry
+  nose: SphereGeometry
+  mouth: BoxGeometry
 }
 
 let sharedGeo: SharedGeometries | null = null
@@ -269,6 +284,10 @@ function getSharedGeometries(): SharedGeometries {
     boot: new BoxGeometry(0.11, 0.085, 0.215),
     sole: new BoxGeometry(0.116, 0.028, 0.228),
     eye: new SphereGeometry(0.019, 8, 8),
+    iris: new SphereGeometry(0.009, 8, 6),
+    pupil: new SphereGeometry(0.0045, 6, 5),
+    nose: new SphereGeometry(0.018, 8, 6),
+    mouth: new BoxGeometry(0.038, 0.008, 0.006),
     hairCap: new SphereGeometry(0.139, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58),
     hairSpike: new ConeGeometry(0.045, 0.14, 6),
     horn: new ConeGeometry(0.026, 0.16, 7),
@@ -295,7 +314,7 @@ export function ProceduralAvatar({
   const geo = useMemo(() => getSharedGeometries(), [])
   const style =
     avatarId === 'mama_self'
-      ? ARCHETYPES.elf_male
+      ? ARCHETYPES.mama_anime
       : (ARCHETYPES[avatarId] ?? ARCHETYPES.elf_male)
   const fabricTex = useProceduralTextureSet('fabric')
   const metalTex = useProceduralTextureSet('brushedMetal')
@@ -391,9 +410,11 @@ export function ProceduralAvatar({
       eyes: new MeshStandardMaterial({
         color: style.eyes,
         emissive: style.eyes,
-        emissiveIntensity: 0.6,
+        emissiveIntensity: 0.22,
         roughness: 0.15,
       }),
+      eyeWhite: new MeshStandardMaterial({ color: '#f8fafc', roughness: 0.32 }),
+      mouth: new MeshStandardMaterial({ color: '#4a2024', roughness: 0.82 }),
       dark: new MeshStandardMaterial({
         color: '#111827',
         roughness: 0.65,
@@ -418,6 +439,8 @@ export function ProceduralAvatar({
 
   const weaponItem = getShopItem(weaponId)
   const accessoryItem = getShopItem(accessoryId)
+  const resolvedRangeWeaponId: RangedWeaponId | null =
+    activeRangeWeaponId ?? (isRangedWeaponId(weaponId) ? weaponId : null)
 
   // Poids d'animation lissés (aucune allocation par frame)
   const moveWRef = useRef(0)
@@ -427,6 +450,10 @@ export function ProceduralAvatar({
   const danceWRef = useRef(0)
   const cheerWRef = useRef(0)
   const aimWRef = useRef(0)
+  const crouchWRef = useRef(0)
+  const crawlWRef = useRef(0)
+  const jumpWRef = useRef(0)
+  const avatarRootRef = useRef<Group | null>(null)
   const recoilRef = useRef(0)
   const handledRecoilRef = useRef(recoilTrigger)
   const phaseRef = useRef(0)
@@ -443,8 +470,14 @@ export function ProceduralAvatar({
     const dt = Math.min(delta, 0.05)
     const blend = Math.min(1, dt * 10)
 
-    const isMoving = anim === 'walk' || anim === 'run'
-    const isAiming = Boolean(activeRangeWeaponId) && anim !== 'wave' && anim !== 'dance' && anim !== 'cheer' && anim !== 'sit'
+    const isMoving =
+      anim === 'walk' || anim === 'run' || anim === 'crouch_walk' || anim === 'crawl_move'
+    const isAiming =
+      Boolean(resolvedRangeWeaponId) &&
+      anim !== 'wave' &&
+      anim !== 'dance' &&
+      anim !== 'cheer' &&
+      anim !== 'sit'
     moveWRef.current += ((isMoving ? 1 : 0) - moveWRef.current) * blend
     runWRef.current += ((anim === 'run' ? 1 : 0) - runWRef.current) * blend
     sitWRef.current += ((anim === 'sit' ? 1 : 0) - sitWRef.current) * blend
@@ -452,6 +485,13 @@ export function ProceduralAvatar({
     danceWRef.current += ((anim === 'dance' ? 1 : 0) - danceWRef.current) * blend
     cheerWRef.current += ((anim === 'cheer' ? 1 : 0) - cheerWRef.current) * blend
     aimWRef.current += ((isAiming ? 1 : 0) - aimWRef.current) * blend
+    const crouchTarget = anim === 'crouch' || anim === 'crouch_walk' ? 1 : 0
+    const crawlTarget = anim === 'crawl' || anim === 'crawl_move' ? 1 : 0
+    const jumpTarget = anim === 'jump' ? 1 : 0
+    crouchWRef.current += (crouchTarget - crouchWRef.current) * blend
+    crawlWRef.current += (crawlTarget - crawlWRef.current) * blend
+    jumpWRef.current += (jumpTarget - jumpWRef.current) * blend
+    if (avatarRootRef.current) avatarRootRef.current.rotation.x = (Math.PI / 2) * crawlWRef.current
     recoilRef.current = Math.max(0, recoilRef.current - dt * 6.5)
 
     const w = moveWRef.current
@@ -461,6 +501,8 @@ export function ProceduralAvatar({
     const danceW = danceWRef.current
     const cheerW = cheerWRef.current
     const aimW = aimWRef.current
+    const crouchW = crouchWRef.current
+    const jumpW = jumpWRef.current
     const rec = recoilRef.current
     const idleW = Math.max(0, 1 - w - sitW - waveW - danceW - cheerW)
 
@@ -488,9 +530,13 @@ export function ProceduralAvatar({
         danceBounce * 0.04 * danceW +
         cheerBounce * 0.065 * cheerW
       const swayX = cosP * 0.02 * w + danceBeat * 0.055 * danceW
-      hipsRef.current.position.set(swayX, 0.89 - 0.37 * sitW + bob, -0.04 * sitW)
+      hipsRef.current.position.set(
+        swayX,
+        0.89 - 0.37 * sitW - 0.24 * crouchW + 0.04 * jumpW + bob,
+        -0.04 * sitW,
+      )
       hipsRef.current.rotation.set(
-        (0.04 + 0.05 * r) * w - 0.04 * cheerW - 0.06 * sitW,
+        (0.04 + 0.05 * r) * w + 0.12 * crouchW - 0.04 * cheerW - 0.06 * sitW,
         stride * (0.12 + 0.05 * r) * w + danceBeat * 0.2 * danceW,
         cosP * 0.035 * w + danceBeat * 0.07 * danceW,
       )
@@ -506,7 +552,11 @@ export function ProceduralAvatar({
     }
     if (chestRef.current) {
       chestRef.current.rotation.set(
-        (0.03 + 0.05 * r) * w + breath * 0.022 * (idleW + sitW) - 0.06 * cheerW - 0.04 * sitW,
+        (0.03 + 0.05 * r) * w +
+          breath * 0.022 * (idleW + sitW) +
+          0.1 * crouchW -
+          0.06 * cheerW -
+          0.04 * sitW,
         opp * (0.08 + 0.04 * r) * w - danceBeat * 0.1 * danceW + 0.08 * waveW,
         -cosP * 0.018 * w - danceBeat * 0.04 * danceW,
       )
@@ -539,6 +589,7 @@ export function ProceduralAvatar({
         (0.14 + breath * 0.03 * idleW) * (idleW + w + waveW) +
           (0.18 + breath * 0.015) * sitW +
           (1.25 + danceBeat * 0.5) * danceW +
+          1.05 * jumpW +
           (2.48 + cheerBounce * 0.16) * cheerW,
       )
     }
@@ -555,7 +606,8 @@ export function ProceduralAvatar({
           -0.06 * aimW +
           (-0.18 - breath * 0.015) * sitW +
           (-2.35 + waveOsc * 0.08) * waveW +
-          (-1.25 + danceBeat * 0.5) * danceW +
+          (-1.25 + danceBeat * 0.5) * danceW -
+          1.05 * jumpW +
           (-2.48 - cheerBounce * 0.16) * cheerW,
       )
     }
@@ -600,16 +652,22 @@ export function ProceduralAvatar({
     const kneeStance = 0.05 + 0.08 * r
     const emoteKnee = danceBounce * 0.2 * danceW + cheerBounce * 0.15 * cheerW
 
-    const lThigh = -stride * thighAmp * w - emoteKnee * 0.55 - 1.52 * sitW
-    const rThigh = -opp * thighAmp * w - emoteKnee * 0.55 - 1.52 * sitW
+    const lThigh =
+      -stride * thighAmp * w - emoteKnee * 0.55 - 1.52 * sitW - 0.82 * crouchW - 0.52 * jumpW
+    const rThigh =
+      -opp * thighAmp * w - emoteKnee * 0.55 - 1.52 * sitW - 0.82 * crouchW - 0.52 * jumpW
     const lKnee =
       Math.max(kneeStance, Math.max(0, Math.cos(phase + 0.35)) * kneeSwing + (stride < 0 ? -stride * 0.18 : 0)) * w +
       emoteKnee +
-      1.52 * sitW
+      1.52 * sitW +
+      1.42 * crouchW +
+      0.82 * jumpW
     const rKnee =
       Math.max(kneeStance, Math.max(0, Math.cos(phase + Math.PI + 0.35)) * kneeSwing + (opp < 0 ? -opp * 0.18 : 0)) * w +
       emoteKnee +
-      1.52 * sitW
+      1.52 * sitW +
+      1.42 * crouchW +
+      0.82 * jumpW
 
     if (thighLRef.current) thighLRef.current.rotation.x = lThigh
     if (thighRRef.current) thighRRef.current.rotation.x = rThigh
@@ -627,11 +685,12 @@ export function ProceduralAvatar({
   const hipX = style.hipWidth
   const shX = style.shoulderWidth
 
-  const resolvedRangeWeaponId: RangedWeaponId | null =
-    activeRangeWeaponId ?? (isRangedWeaponId(weaponId) ? weaponId : null)
-
   return (
-    <group scale={totalScale} name={`procedural-avatar-${avatarId}`}>
+    <group
+      ref={avatarRootRef}
+      scale={totalScale}
+      name={`procedural-avatar-${avatarId}`}
+    >
       {/* Hips (bassin) */}
       <group ref={hipsRef} position={[0, 0.89, 0]}>
         <mesh geometry={geo.pelvis} material={mats.pants} scale={[style.torsoWidth, 1, 1]} />
@@ -688,9 +747,15 @@ export function ProceduralAvatar({
               <group ref={headRef} position={[0, 0.165, 0]}>
                 <mesh geometry={geo.head} material={mats.skin} scale={[0.92, 1.06, 0.98]} />
 
-                {/* Yeux */}
-                <mesh geometry={geo.eye} material={mats.eyes} position={[-0.046, 0.015, 0.114]} />
-                <mesh geometry={geo.eye} material={mats.eyes} position={[0.046, 0.015, 0.114]} />
+                {/* Yeux détaillés */}
+                <mesh geometry={geo.eye} material={mats.eyeWhite} position={[-0.046, 0.015, 0.114]} scale={[1, 0.82, 0.5]} />
+                <mesh geometry={geo.eye} material={mats.eyeWhite} position={[0.046, 0.015, 0.114]} scale={[1, 0.82, 0.5]} />
+                <mesh geometry={geo.iris} material={mats.eyes} position={[-0.046, 0.015, 0.125]} />
+                <mesh geometry={geo.iris} material={mats.eyes} position={[0.046, 0.015, 0.125]} />
+                <mesh geometry={geo.pupil} material={mats.dark} position={[-0.046, 0.015, 0.132]} />
+                <mesh geometry={geo.pupil} material={mats.dark} position={[0.046, 0.015, 0.132]} />
+                <mesh geometry={geo.nose} material={mats.skin} position={[0, -0.018, 0.12]} scale={[0.72, 0.9, 0.65]} />
+                <mesh geometry={geo.mouth} material={mats.mouth} position={[0, -0.055, 0.122]} />
                 {/* Sourcils */}
                 <mesh position={[-0.046, 0.048, 0.116]} rotation={[0, 0, 0.08]} material={mats.hair}>
                   <boxGeometry args={[0.042, 0.012, 0.014]} />
@@ -836,7 +901,11 @@ export function ProceduralAvatar({
                 <group ref={handRRef} position={[0, -0.26, 0]}>
                   <mesh geometry={geo.hand} material={mats.skin} position={[0, -0.035, 0]} />
                   {/* Point d'attache arme */}
-                  <group ref={setHandBone} position={[0, -0.04, 0]} />
+                  <group
+                    ref={setHandBone}
+                    position={[0, -0.04, 0]}
+                    quaternion={AVATAR_HAND_ANCHOR_QUATERNION}
+                  />
                 </group>
               </group>
             </group>

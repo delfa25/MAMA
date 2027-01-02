@@ -13,6 +13,7 @@ export type ConnectionStatus = 'connecting' | 'connected' | 'offline'
 export interface RemotePlayerData {
   sessionId: string
   x: number
+  jumpY: number
   z: number
   rotY: number
   nickname: string
@@ -239,7 +240,20 @@ const PLAYER_COLORS = [
   '#c084fc',
 ]
 
-const ALLOWED_ANIMS = new Set<AvatarAnim>(['idle', 'walk', 'run', 'sit', 'wave', 'dance', 'cheer'])
+const ALLOWED_ANIMS = new Set<AvatarAnim>([
+  'idle',
+  'walk',
+  'run',
+  'sit',
+  'crouch',
+  'crouch_walk',
+  'crawl',
+  'crawl_move',
+  'jump',
+  'wave',
+  'dance',
+  'cheer',
+])
 
 function normalizeAnim(value: unknown): AvatarAnim {
   if (typeof value === 'string' && ALLOWED_ANIMS.has(value as AvatarAnim)) {
@@ -319,6 +333,7 @@ export function savePlayerColor(color: string): string {
 
 interface RawRemotePlayer {
   x: number
+  jumpY?: number
   z: number
   rotY: number
   nickname: string
@@ -385,6 +400,7 @@ export class MamaNetworkClient {
 
   private lastSentAt = 0
   private lastSentX = Number.NaN
+  private lastSentJumpY = Number.NaN
   private lastSentZ = Number.NaN
   private lastSentRotY = Number.NaN
   private lastSentAnim: AvatarAnim | null = null
@@ -472,6 +488,7 @@ export class MamaNetworkClient {
   private resetSendCache(): void {
     this.lastSentAt = 0
     this.lastSentX = Number.NaN
+    this.lastSentJumpY = Number.NaN
     this.lastSentZ = Number.NaN
     this.lastSentRotY = Number.NaN
     this.lastSentAnim = null
@@ -554,6 +571,7 @@ export class MamaNetworkClient {
       this.remotePlayers.set(sessionId, {
         sessionId,
         x: player.x,
+        jumpY: typeof player.jumpY === 'number' ? player.jumpY : 0,
         z: player.z,
         rotY: player.rotY,
         nickname: player.nickname,
@@ -576,6 +594,7 @@ export class MamaNetworkClient {
         if (!entry) return
 
         const nextAnim = normalizeAnim(player.anim)
+        const nextJumpY = typeof player.jumpY === 'number' ? player.jumpY : entry.jumpY
         const nextSeatId = typeof player.seatId === 'string' ? player.seatId : ''
         const nextAvatarId = normalizeAvatarId(player.avatarId)
         const nextOutfitId = typeof player.outfitId === 'string' ? player.outfitId : ''
@@ -600,6 +619,7 @@ export class MamaNetworkClient {
           entry.alive !== nextAlive
 
         entry.x = player.x
+        entry.jumpY = nextJumpY
         entry.z = player.z
         entry.rotY = player.rotY
         entry.nickname = player.nickname
@@ -911,7 +931,7 @@ export class MamaNetworkClient {
   }
 
   // Envoi throttlé (~15 Hz) pour position/rotation, et immédiat dès que anim ou seatId change
-  sendMove(x: number, z: number, rotY: number, anim: AvatarAnim, seatId = ''): void {
+  sendMove(x: number, z: number, rotY: number, anim: AvatarAnim, seatId = '', jumpY = 0): void {
     this.latestX = x
     this.latestZ = z
     this.latestRotY = rotY
@@ -927,6 +947,7 @@ export class MamaNetworkClient {
     const moved =
       Number.isNaN(this.lastSentX) ||
       Math.abs(x - this.lastSentX) > POS_EPSILON ||
+      Math.abs(jumpY - this.lastSentJumpY) > POS_EPSILON ||
       Math.abs(z - this.lastSentZ) > POS_EPSILON ||
       Math.abs(rotY - this.lastSentRotY) > ROT_EPSILON
 
@@ -934,11 +955,12 @@ export class MamaNetworkClient {
 
     this.lastSentAt = now
     this.lastSentX = x
+    this.lastSentJumpY = jumpY
     this.lastSentZ = z
     this.lastSentRotY = rotY
     this.lastSentAnim = anim
     this.lastSentSeatId = seatId
-    room.send('move', { x, z, rotY, anim, seatId })
+    room.send('move', { x, jumpY, z, rotY, anim, seatId })
   }
 
   dispose(): void {

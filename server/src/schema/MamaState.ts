@@ -3,6 +3,7 @@ import { MapSchema, Schema, defineTypes } from '@colyseus/schema'
 // Solde Delix volontairement ABSENT de PlayerState : il reste strictement privé côté client
 export class PlayerState extends Schema {
   x = 0
+  jumpY = 0
   z = 2
   rotY = Math.PI
   nickname = 'Voyageur'
@@ -22,6 +23,7 @@ export class PlayerState extends Schema {
 
 defineTypes(PlayerState, {
   x: 'float32',
+  jumpY: 'float32',
   z: 'float32',
   rotY: 'float32',
   nickname: 'string',

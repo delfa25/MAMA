@@ -16,6 +16,7 @@ export function AvatarModel(props: AvatarModelProps) {
     return (
       <SelfAvatarGLB
         anim={props.anim}
+        color={props.color}
         outfitId={props.outfitId}
         weaponId={props.weaponId}
         accessoryId={props.accessoryId}

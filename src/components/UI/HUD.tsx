@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type PointerEvent, type RefObject } from 'react'
 import { PwaInstallButton } from '../../pwa/pwa'
-import type { JoystickState } from '../Player/AvatarController'
+import type { JoystickState, MovementPosture } from '../Player/AvatarController'
 import type { EmoteId } from '../Player/AvatarModel'
 import type { ConnectionStatus } from '../../network/colyseusClient'
 import type { LeaderboardState } from '../../services/leaderboard'
@@ -27,6 +27,7 @@ export interface HUDProps {
   leaderboards: LeaderboardState
   isMuted: boolean
   sprintToggled: boolean
+  movementPosture: MovementPosture
   disableEmoteShortcuts?: boolean
   nickname: string
   connectionStatus: ConnectionStatus
@@ -34,6 +35,8 @@ export interface HUDProps {
   onChangeNickname: (nextNickname: string) => void
   onTriggerEmote: (emote: EmoteId) => void
   onToggleSprint: () => void
+  onMovementPostureChange: (posture: MovementPosture) => void
+  onJump: () => void
   onToggleMute: () => void
   onToggleTutorial: (open: boolean) => void
   onToggleLeaderboard: (open: boolean) => void
@@ -157,6 +160,48 @@ function TouchJoystick({ joystickRef }: { joystickRef: RefObject<JoystickState> 
   )
 }
 
+function TouchActionButton({
+  label,
+  title,
+  active = false,
+  disabled = false,
+  onClick,
+}: {
+  label: string
+  title: string
+  active?: boolean
+  disabled?: boolean
+  onClick: () => void
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      title={title}
+      disabled={disabled}
+      onClick={(event) => {
+        onClick()
+        event.currentTarget.blur()
+      }}
+      style={{
+        minWidth: 58,
+        minHeight: 40,
+        padding: '7px 8px',
+        borderRadius: '9px',
+        border: `1px solid ${active ? 'rgba(0, 240, 255, 0.85)' : 'rgba(148, 163, 184, 0.4)'}`,
+        background: active ? 'rgba(0, 240, 255, 0.2)' : 'rgba(11, 14, 20, 0.82)',
+        color: disabled ? '#64748b' : active ? '#00f0ff' : '#e2e8f0',
+        fontSize: '11px',
+        fontWeight: 700,
+        cursor: disabled ? 'not-allowed' : 'pointer',
+        touchAction: 'manipulation',
+      }}
+    >
+      {label}
+    </button>
+  )
+}
+
 // Interface minimale : badge réseau/pseudo, "Entrer en VR", Mute/Unmute, "? Tutoriel" et joystick mobile
 export function HUD({
   joystickRef,
@@ -171,6 +216,7 @@ export function HUD({
   leaderboards,
   isMuted,
   sprintToggled,
+  movementPosture,
   disableEmoteShortcuts = false,
   nickname,
   connectionStatus,
@@ -178,6 +224,8 @@ export function HUD({
   onChangeNickname,
   onTriggerEmote,
   onToggleSprint,
+  onMovementPostureChange,
+  onJump,
   onToggleMute,
   onToggleTutorial,
   onToggleLeaderboard,
@@ -570,6 +618,51 @@ export function HUD({
         {/* Joystick tactile affiché uniquement sur mobile */}
         {isMobile && <TouchJoystick joystickRef={joystickRef} />}
 
+        {isMobile &&
+          !isTutorialOpen &&
+          !isLeaderboardOpen &&
+          !isBagOpen &&
+          !isAccountOpen &&
+          !isGraphicsSettingsOpen && (
+            <div
+              role="group"
+              aria-label="Actions de déplacement"
+              style={{
+                position: 'absolute',
+                top: '50%',
+                right: 16,
+                transform: 'translateY(-50%)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+                pointerEvents: 'auto',
+              }}
+            >
+              <TouchActionButton
+                label="Bas"
+                title="Accroupissement"
+                active={movementPosture === 'crouch'}
+                onClick={() =>
+                  onMovementPostureChange(movementPosture === 'crouch' ? 'stand' : 'crouch')
+                }
+              />
+              <TouchActionButton
+                label="Ramper"
+                title="Ramper"
+                active={movementPosture === 'crawl'}
+                onClick={() =>
+                  onMovementPostureChange(movementPosture === 'crawl' ? 'stand' : 'crawl')
+                }
+              />
+              <TouchActionButton
+                label="Sauter"
+                title="Sauter"
+                disabled={movementPosture === 'crawl'}
+                onClick={onJump}
+              />
+            </div>
+          )}
+
         {/* Boutons bas à droite : Émotes (popup) + Toggle Marche / Course */}
         <div
           ref={emoteMenuRef}
@@ -783,7 +876,9 @@ export function HUD({
               <div>
                 <strong style={{ color: '#f8fafc' }}>Déplacement &amp; Caméra :</strong> ZQSD / WASD
                 / Flèches sur PC (+ <em>Shift</em> ou bouton <em>Marche / Course</em> pour courir),
-                joystick tactile sur mobile. Glisse la souris ou le doigt sur l’écran pour orienter
+                joystick tactile sur mobile. <em>C</em> pour s’accroupir, <em>X</em> pour ramper et{' '}
+                <em>J</em> pour sauter (impossible en rampant) ; sur mobile, utilise les boutons
+                d’action à côté du joystick. Glisse la souris ou le doigt sur l’écran pour orienter
                 la vue (gauche, droite, haut, bas).
               </div>
               <div>

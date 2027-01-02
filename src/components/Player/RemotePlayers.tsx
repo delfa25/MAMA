@@ -66,11 +66,12 @@ function RemoteAvatar({
 
     const dt = Math.min(delta, 0.05)
     const alpha = 1 - Math.exp(-LERP_SPEED * dt)
+    const groundY = getGroundY ? getGroundY(data.x, data.z) : 0
+    const targetY = groundY + data.jumpY
 
     if (!initializedRef.current) {
       initializedRef.current = true
-      const groundY = getGroundY ? getGroundY(data.x, data.z) : 0
-      root.position.set(data.x, groundY, data.z)
+      root.position.set(data.x, targetY, data.z)
       body.rotation.y = data.rotY
     } else {
       const dx = data.x - root.position.x
@@ -79,17 +80,18 @@ function RemoteAvatar({
         // Grand saut : recadrage direct
         root.position.x = data.x
         root.position.z = data.z
+        root.position.y = targetY
         body.rotation.y = data.rotY
       } else {
         root.position.x += dx * alpha
         root.position.z += dz * alpha
+        root.position.y += (targetY - root.position.y) * alpha
 
         let angleDiff = data.rotY - body.rotation.y
         while (angleDiff > Math.PI) angleDiff -= Math.PI * 2
         while (angleDiff < -Math.PI) angleDiff += Math.PI * 2
         body.rotation.y += angleDiff * alpha
       }
-      root.position.y = getGroundY ? getGroundY(root.position.x, root.position.z) : 0
     }
 
     // Oriente le pseudo vers la caméra (zéro allocation d'objet)

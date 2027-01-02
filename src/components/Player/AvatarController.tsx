@@ -19,6 +19,8 @@ export interface JoystickState {
   y: number
 }
 
+export type MovementPosture = 'stand' | 'crouch' | 'crawl'
+
 export interface EmoteTrigger {
   id: number
   emote: EmoteId
@@ -30,6 +32,9 @@ export interface AvatarControllerProps {
   cameraYawRef: RefObject<number>
   isRunningRef: RefObject<boolean>
   sprintToggled: boolean
+  movementPosture: MovementPosture
+  onMovementPostureChange: (posture: MovementPosture) => void
+  jumpTrigger: number
   isChatFocused?: boolean
   chatBubble?: string | null
   emoteTrigger?: EmoteTrigger | null
@@ -47,7 +52,14 @@ export interface AvatarControllerProps {
   activeSeat?: SeatSpot | null
   onRequestStand?: () => void
   onNearbySeatChange?: (seat: SeatSpot | null) => void
-  onMoveSample?: (x: number, z: number, rotY: number, anim: AvatarAnim, seatId: string) => void
+  onMoveSample?: (
+    x: number,
+    z: number,
+    rotY: number,
+    anim: AvatarAnim,
+    seatId: string,
+    jumpY: number,
+  ) => void
   getGroundY?: (x: number, z: number) => number
   walkSpeed?: number
   runSpeed?: number
@@ -82,6 +94,9 @@ export function AvatarController({
   cameraYawRef,
   isRunningRef,
   sprintToggled,
+  movementPosture,
+  onMovementPostureChange,
+  jumpTrigger,
   isChatFocused = false,
   chatBubble = null,
   emoteTrigger = null,
@@ -117,11 +132,22 @@ export function AvatarController({
   const nearbySeatIdRef = useRef<string | null>(null)
   const seatCheckTimerRef = useRef(0)
   const standingCooldownRef = useRef(0)
+  const jumpRequestedRef = useRef(false)
+  const jumpVelocityRef = useRef(0)
+  const jumpOffsetRef = useRef(0)
+  const handledJumpTriggerRef = useRef(jumpTrigger)
   const [anim, setAnim] = useState<AvatarAnim>('idle')
 
   useEffect(() => {
     sprintToggledRef.current = sprintToggled
   }, [sprintToggled])
+
+  useEffect(() => {
+    if (jumpTrigger === handledJumpTriggerRef.current) return
+    handledJumpTriggerRef.current = jumpTrigger
+    if (chatFocusedRef.current) return
+    jumpRequestedRef.current = true
+  }, [jumpTrigger])
 
   useEffect(() => {
     const prev = activeSeatRef.current
@@ -150,6 +176,7 @@ export function AvatarController({
     if (isChatFocused) {
       pressedKeysRef.current.clear()
       shiftHeldRef.current = false
+      jumpRequestedRef.current = false
     }
   }, [isChatFocused])
 
@@ -179,6 +206,19 @@ export function AvatarController({
         return
       }
       const key = event.key.toLowerCase()
+      if (key === 'c' || key === 'x') {
+        if (event.repeat) return
+        event.preventDefault()
+        const target = key === 'c' ? 'crouch' : 'crawl'
+        onMovementPostureChange(movementPosture === target ? 'stand' : target)
+        return
+      }
+      if (key === 'j') {
+        if (event.repeat) return
+        event.preventDefault()
+        jumpRequestedRef.current = true
+        return
+      }
       if (!MOVE_KEYS.has(key)) return
       pressedKeysRef.current.add(key)
     }
@@ -205,7 +245,7 @@ export function AvatarController({
       window.removeEventListener('keyup', onKeyUp)
       window.removeEventListener('blur', onBlur)
     }
-  }, [])
+  }, [movementPosture, onMovementPostureChange])
 
   useFrame((_state, delta) => {
     const player = playerRef.current
@@ -234,6 +274,9 @@ export function AvatarController({
     // État assis : verrouille la marche jusqu'à ce que le joueur se lève (ou touche une direction)
     const currentSeat = activeSeatRef.current
     if (currentSeat) {
+      jumpRequestedRef.current = false
+      jumpVelocityRef.current = 0
+      jumpOffsetRef.current = 0
       isRunningRef.current = false
       player.position.set(currentSeat.x, currentSeat.y, currentSeat.z)
       player.rotation.y = currentSeat.yaw
@@ -246,10 +289,28 @@ export function AvatarController({
         setAnim('sit')
       }
       if (onMoveSample) {
-        onMoveSample(player.position.x, player.position.z, player.rotation.y, 'sit', currentSeat.id)
+        onMoveSample(player.position.x, player.position.z, player.rotation.y, 'sit', currentSeat.id, 0)
       }
       return
     }
+
+    if (jumpRequestedRef.current) {
+      jumpRequestedRef.current = false
+      if (movementPosture !== 'crawl' && jumpVelocityRef.current <= 0) {
+        jumpVelocityRef.current = 5.2
+        activeEmoteRef.current = null
+        emoteUntilRef.current = 0
+      }
+    }
+
+    if (jumpVelocityRef.current !== 0 || jumpOffsetRef.current > 0) {
+      jumpVelocityRef.current -= 16 * dt
+      jumpOffsetRef.current = Math.max(0, jumpOffsetRef.current + jumpVelocityRef.current * dt)
+      if (jumpOffsetRef.current === 0) jumpVelocityRef.current = 0
+    }
+    const groundY = getGroundY ? getGroundY(player.position.x, player.position.z) : 0
+    const jumpY = jumpOffsetRef.current
+    player.position.y = groundY + jumpY
 
     // Détection légère du siège libre le plus proche pour le prompt [E] S'asseoir
     if (seats && seats.length > 0 && onNearbySeatChange) {
@@ -277,11 +338,15 @@ export function AvatarController({
 
     if (!isMoving || performance.now() < standingCooldownRef.current) {
       isRunningRef.current = false
-      player.position.y = getGroundY ? getGroundY(player.position.x, player.position.z) : 0
 
       // Gestion de l'émote active et retour automatique vers 'idle'
       const currentEmote = activeEmoteRef.current
-      if (currentEmote) {
+      if (jumpY > 0.02) {
+        if (animRef.current !== 'jump') {
+          animRef.current = 'jump'
+          setAnim('jump')
+        }
+      } else if (currentEmote) {
         if (performance.now() >= emoteUntilRef.current) {
           activeEmoteRef.current = null
           animRef.current = 'idle'
@@ -290,13 +355,16 @@ export function AvatarController({
           animRef.current = currentEmote
           setAnim(currentEmote)
         }
-      } else if (animRef.current !== 'idle') {
-        animRef.current = 'idle'
-        setAnim('idle')
+      } else {
+        const postureAnim: AvatarAnim = movementPosture === 'crawl' ? 'crawl' : movementPosture === 'crouch' ? 'crouch' : 'idle'
+        if (animRef.current !== postureAnim) {
+          animRef.current = postureAnim
+          setAnim(postureAnim)
+        }
       }
 
       if (onMoveSample) {
-        onMoveSample(player.position.x, player.position.z, player.rotation.y, animRef.current, '')
+        onMoveSample(player.position.x, player.position.z, player.rotation.y, animRef.current, '', jumpY)
       }
       return
     }
@@ -315,8 +383,10 @@ export function AvatarController({
       mag = 1
     }
 
-    const wantsRun = shiftHeldRef.current || sprintToggledRef.current
-    const activeSpeed = wantsRun ? runSpeed : walkSpeed
+    const wantsRun =
+      movementPosture === 'stand' && (shiftHeldRef.current || sprintToggledRef.current)
+    const postureSpeed = movementPosture === 'crawl' ? 0.32 : movementPosture === 'crouch' ? 0.55 : 1
+    const activeSpeed = (wantsRun ? runSpeed : walkSpeed) * postureSpeed
 
     // Repère horizontal aligné sur la direction de la caméra (aucune allocation)
     const camYaw = cameraYawRef.current
@@ -345,7 +415,7 @@ export function AvatarController({
       player.position.x = Math.max(-bounds, Math.min(bounds, rawX))
       player.position.z = Math.max(-bounds, Math.min(bounds, rawZ))
     }
-    player.position.y = getGroundY ? getGroundY(player.position.x, player.position.z) : 0
+    player.position.y = (getGroundY ? getGroundY(player.position.x, player.position.z) : 0) + jumpY
 
     // Orientation fluide vers la direction de déplacement
     const targetYaw = Math.atan2(moveX, moveZ)
@@ -356,7 +426,19 @@ export function AvatarController({
 
     const currentSpeed = mag * activeSpeed
     const nextAnim: AvatarAnim =
-      currentSpeed <= 0.1 ? 'idle' : wantsRun && currentSpeed > walkSpeed * 0.6 ? 'run' : 'walk'
+      jumpY > 0.02
+        ? 'jump'
+        : movementPosture === 'crawl'
+          ? 'crawl_move'
+          : movementPosture === 'crouch'
+            ? currentSpeed <= 0.1
+              ? 'crouch'
+              : 'crouch_walk'
+            : currentSpeed <= 0.1
+              ? 'idle'
+              : wantsRun && currentSpeed > walkSpeed * 0.6
+                ? 'run'
+                : 'walk'
     isRunningRef.current = nextAnim === 'run'
 
     if (animRef.current !== nextAnim) {
@@ -365,7 +447,7 @@ export function AvatarController({
     }
 
     if (onMoveSample) {
-      onMoveSample(player.position.x, player.position.z, player.rotation.y, nextAnim, '')
+      onMoveSample(player.position.x, player.position.z, player.rotation.y, nextAnim, '', jumpY)
     }
   })
 

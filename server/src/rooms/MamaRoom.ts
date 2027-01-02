@@ -23,6 +23,7 @@ interface JoinOptions {
 
 interface MovePayload {
   x?: unknown
+  jumpY?: unknown
   z?: unknown
   rotY?: unknown
   anim?: unknown
@@ -178,7 +179,20 @@ const ALLOWED_WEAPONS = new Set([
   'knife_standard',
 ])
 const ALLOWED_ACCESSORIES = new Set(['acc_cyber_visor', 'acc_golden_crown', 'acc_holo_wings'])
-const ALLOWED_ANIMS = new Set(['idle', 'walk', 'run', 'sit', 'wave', 'dance', 'cheer'])
+const ALLOWED_ANIMS = new Set([
+  'idle',
+  'walk',
+  'run',
+  'sit',
+  'crouch',
+  'crouch_walk',
+  'crawl',
+  'crawl_move',
+  'jump',
+  'wave',
+  'dance',
+  'cheer',
+])
 
 // Articles échangeables / déposables (skin_elf_male et armes standards gratuites exclus)
 const TRANSFERABLE_ITEMS = new Set([
@@ -275,9 +289,35 @@ function sanitizeColor(value: unknown, fallback: string): string {
   return fallback
 }
 
-function sanitizeAnim(value: unknown): 'idle' | 'walk' | 'run' | 'sit' | 'wave' | 'dance' | 'cheer' {
+function sanitizeAnim(
+  value: unknown,
+):
+  | 'idle'
+  | 'walk'
+  | 'run'
+  | 'sit'
+  | 'crouch'
+  | 'crouch_walk'
+  | 'crawl'
+  | 'crawl_move'
+  | 'jump'
+  | 'wave'
+  | 'dance'
+  | 'cheer' {
   if (typeof value === 'string' && ALLOWED_ANIMS.has(value)) {
-    return value as 'idle' | 'walk' | 'run' | 'sit' | 'wave' | 'dance' | 'cheer'
+    return value as
+      | 'idle'
+      | 'walk'
+      | 'run'
+      | 'sit'
+      | 'crouch'
+      | 'crouch_walk'
+      | 'crawl'
+      | 'crawl_move'
+      | 'jump'
+      | 'wave'
+      | 'dance'
+      | 'cheer'
   }
   return 'idle'
 }
@@ -401,6 +441,7 @@ export class MamaRoom extends Room<MamaState> {
       if (!player || !payload || typeof payload !== 'object') return
 
       player.x = clampFinite(payload.x, -WORLD_BOUNDS, WORLD_BOUNDS, player.x)
+      player.jumpY = clampFinite(payload.jumpY, 0, 1.4, player.jumpY)
       player.z = clampFinite(payload.z, -WORLD_BOUNDS, WORLD_BOUNDS, player.z)
       if (typeof payload.rotY === 'number' && Number.isFinite(payload.rotY)) {
         player.rotY = payload.rotY

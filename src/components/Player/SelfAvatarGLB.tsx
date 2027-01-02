@@ -3,7 +3,6 @@ import { useFrame } from '@react-three/fiber'
 import { useGLTF } from '@react-three/drei'
 import {
   Color,
-  Matrix4,
   Mesh,
   MeshStandardMaterial,
   Object3D,
@@ -15,15 +14,10 @@ import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.j
 import { getShopItem } from '../../data/shopCatalog'
 import { isRangedWeaponId, type RangedWeaponId } from '../../procedural/weaponStats'
 import { AvatarAttachments } from './AvatarAttachments'
+import { AVATAR_HAND_ANCHOR_QUATERNION } from './avatarHandAnchor'
 import { ProceduralAvatar, type AvatarAnim } from './ProceduralAvatar'
 
 const SELF_AVATAR_URL = '/models/mama_self.glb'
-
-// Matrice d'ancrage exacte dans RightHand (Avaturn) :
-// X_weapon (droite) -> Z_hand, Y_weapon (haut/mire) -> X_hand (pouce), Z_weapon (canon) -> Y_hand (doigts)
-const HAND_ANCHOR_QUAT = new Quaternion().setFromRotationMatrix(
-  new Matrix4().makeBasis(new Vector3(0, 0, 1), new Vector3(1, 0, 0), new Vector3(0, 1, 0)),
-)
 
 interface BoneRecord {
   bone: Bone
@@ -101,6 +95,7 @@ class SelfAvatarErrorBoundary extends Component<
 
 export interface SelfAvatarGLBProps {
   anim: AvatarAnim
+  color?: string
   outfitId?: string
   weaponId?: string
   accessoryId?: string
@@ -185,7 +180,7 @@ function SelfAvatarInner({
       anchor = new Object3D()
       anchor.name = 'mama-self-hand-anchor'
       anchor.position.set(0, 0.09, 0.03)
-      anchor.quaternion.copy(HAND_ANCHOR_QUAT)
+      anchor.quaternion.copy(AVATAR_HAND_ANCHOR_QUATERNION)
       rHand.add(anchor)
     }
 
@@ -252,6 +247,9 @@ function SelfAvatarInner({
   const danceWRef = useRef(0)
   const cheerWRef = useRef(0)
   const aimWRef = useRef(0)
+  const crouchWRef = useRef(0)
+  const crawlWRef = useRef(0)
+  const jumpWRef = useRef(0)
   const recoilRef = useRef(0)
   const handledRecoilRef = useRef(recoilTrigger)
   const phaseRef = useRef(0)
@@ -276,7 +274,8 @@ function SelfAvatarInner({
     const dt = Math.min(delta, 0.05)
     const blend = Math.min(1, dt * 10)
 
-    const isMoving = anim === 'walk' || anim === 'run'
+    const isMoving =
+      anim === 'walk' || anim === 'run' || anim === 'crouch_walk' || anim === 'crawl_move'
     const isAiming =
       Boolean(resolvedRangeWeaponId) &&
       anim !== 'wave' &&
@@ -291,6 +290,13 @@ function SelfAvatarInner({
     danceWRef.current += ((anim === 'dance' ? 1 : 0) - danceWRef.current) * blend
     cheerWRef.current += ((anim === 'cheer' ? 1 : 0) - cheerWRef.current) * blend
     aimWRef.current += ((isAiming ? 1 : 0) - aimWRef.current) * blend
+    const crouchTarget = anim === 'crouch' || anim === 'crouch_walk' ? 1 : 0
+    const crawlTarget = anim === 'crawl' || anim === 'crawl_move' ? 1 : 0
+    const jumpTarget = anim === 'jump' ? 1 : 0
+    crouchWRef.current += (crouchTarget - crouchWRef.current) * blend
+    crawlWRef.current += (crawlTarget - crawlWRef.current) * blend
+    jumpWRef.current += (jumpTarget - jumpWRef.current) * blend
+    if (rootRef.current) rootRef.current.rotation.x = (Math.PI / 2) * crawlWRef.current
     recoilRef.current = Math.max(0, recoilRef.current - dt * 6.5)
 
     const w = moveWRef.current
@@ -300,6 +306,8 @@ function SelfAvatarInner({
     const danceW = danceWRef.current
     const cheerW = cheerWRef.current
     const aimW = aimWRef.current
+    const crouchW = crouchWRef.current
+    const jumpW = jumpWRef.current
     const rec = recoilRef.current
     const idleW = Math.max(0, 1 - w - sitW - waveW - danceW - cheerW)
 
@@ -326,11 +334,11 @@ function SelfAvatarInner({
         breath * 0.006 * (idleW + sitW) +
         danceBounce * 0.036 * danceW +
         cheerBounce * 0.06 * cheerW
-      rig.hips.bone.position.y = rig.hipsRestY - 0.39 * sitW + bob
+      rig.hips.bone.position.y = rig.hipsRestY - 0.39 * sitW - 0.24 * crouchW + 0.04 * jumpW + bob
       rig.hips.bone.position.z = rig.hipsRestZ - 0.05 * sitW
       setWorldXYZ(
         qWorldDelta,
-        (0.035 + 0.05 * r) * w - 0.06 * sitW - 0.03 * cheerW,
+        (0.035 + 0.05 * r) * w + 0.12 * crouchW - 0.06 * sitW - 0.03 * cheerW,
         stride * (0.1 + 0.05 * r) * w + danceBeat * 0.18 * danceW,
         cosP * 0.03 * w + danceBeat * 0.06 * danceW,
       )
@@ -379,7 +387,9 @@ function SelfAvatarInner({
     const lLowerZ =
       (-1.38 + breath * 0.028 * idleW) * (idleW + w + waveW + sitW) +
       (-0.35 + danceBeat * 0.42) * danceW +
-      (0.88 + cheerBounce * 0.14) * cheerW
+      (0.88 + cheerBounce * 0.14) * cheerW +
+      1.05 * jumpW -
+      0.18 * crouchW
     const lSwingX = -opp * armSwing * w - 0.38 * sitW - 0.18 * danceW - 0.2 * cheerW
     // Applique abaissement Z puis balancement avant/arrière X
     setAxisRot(qTmpA, AXIS_X, lSwingX)
@@ -390,12 +400,15 @@ function SelfAvatarInner({
     const rLowerZ =
       (1.38 - breath * 0.028 * idleW) * (idleW + w + sitW) * (1 - aimW) +
       1.42 * aimW +
+      -1.05 * jumpW +
+      0.18 * crouchW +
       (-0.85 + waveOsc * 0.1) * waveW +
       (0.35 + danceBeat * 0.42) * danceW +
       (-0.88 - cheerBounce * 0.14) * cheerW
     const rSwingX =
       -stride * armSwing * w * (1 - aimW * 0.9) -
       (1.42 + rec * 0.22) * aimW -
+      0.16 * crouchW -
       0.38 * sitW -
       0.24 * waveW -
       0.18 * danceW -
@@ -431,8 +444,10 @@ function SelfAvatarInner({
     const kneeStance = 0.05 + 0.08 * r
     const emoteKnee = danceBounce * 0.18 * danceW + cheerBounce * 0.14 * cheerW
 
-    const lThigh = -stride * thighAmp * w - emoteKnee * 0.55 - 1.52 * sitW
-    const rThigh = -opp * thighAmp * w - emoteKnee * 0.55 - 1.52 * sitW
+    const lThigh =
+      -stride * thighAmp * w - emoteKnee * 0.55 - 1.52 * sitW - 0.82 * crouchW - 0.52 * jumpW
+    const rThigh =
+      -opp * thighAmp * w - emoteKnee * 0.55 - 1.52 * sitW - 0.82 * crouchW - 0.52 * jumpW
     const lKnee =
       Math.max(
         kneeStance,
@@ -440,7 +455,9 @@ function SelfAvatarInner({
       ) *
         w +
       emoteKnee +
-      1.52 * sitW
+      1.52 * sitW +
+      1.42 * crouchW +
+      0.82 * jumpW
     const rKnee =
       Math.max(
         kneeStance,
@@ -448,7 +465,9 @@ function SelfAvatarInner({
       ) *
         w +
       emoteKnee +
-      1.52 * sitW
+      1.52 * sitW +
+      1.42 * crouchW +
+      0.82 * jumpW
 
     setAxisRot(qWorldDelta, AXIS_X, lThigh)
     applyWorldDelta(rig.upLegL, qWorldDelta)
@@ -467,7 +486,11 @@ function SelfAvatarInner({
   })
 
   return (
-    <group ref={rootRef} scale={scale} name="mama-self-avatar-glb">
+    <group
+      ref={rootRef}
+      scale={scale}
+      name="mama-self-avatar-glb"
+    >
       <primitive object={clonedScene} />
 
       <AvatarAttachments
@@ -494,7 +517,8 @@ export function SelfAvatarGLB(props: SelfAvatarGLBProps) {
   const fallback = (
     <ProceduralAvatar
       anim={props.anim}
-      avatarId="elf_male"
+      avatarId="mama_self"
+      color={props.color}
       outfitId={props.outfitId}
       weaponId={props.weaponId}
       accessoryId={props.accessoryId}
