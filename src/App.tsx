@@ -120,7 +120,6 @@ import {
   addOwnedItem,
   equipShopItem,
   loadEconomyState,
-  purchaseShopItem,
   removeOwnedItem,
   resetAfterVesperWipe,
   saveEconomyState,
@@ -157,6 +156,7 @@ const FADE_HALF_DURATION_MS = 90 // 180 ms total (90 ms fermeture + 90 ms ouvert
 
 const INITIAL_NETWORK_SNAPSHOT: NetworkSnapshot = {
   status: 'offline',
+  accountSynced: false,
   roomName: null,
   sessionId: null,
   playerCount: 1,
@@ -168,6 +168,30 @@ const INITIAL_NETWORK_SNAPSHOT: NetworkSnapshot = {
 const CHAT_HISTORY_LIMIT = 20
 const CHAT_BUBBLE_DURATION_MS = 4000
 const TOAST_DURATION_MS = 2800
+
+function economyFromAccount(profile: AccountProfile): EconomyState {
+  const ownedIds = Array.from(
+    new Set(profile.inventory.map((entry) => entry.itemId).filter((id) => Boolean(getShopItem(id)))),
+  )
+  if (!ownedIds.includes('skin_elf_male')) ownedIds.push('skin_elf_male')
+  const accountSkin = getSkinItemByAvatarId(normalizeAvatarId(profile.avatarId))?.id ?? 'skin_elf_male'
+  const owned = new Set(ownedIds)
+  const outfitId = profile.equipment.outfitId ?? ''
+  const weaponId = profile.equipment.weaponId ?? ''
+  const accessoryId = profile.equipment.accessoryId ?? ''
+
+  return {
+    delix: profile.delix,
+    ownedIds,
+    equipped: {
+      skinId: owned.has(accountSkin) ? accountSkin : 'skin_elf_male',
+      outfitId: owned.has(outfitId) && getShopItem(outfitId)?.category === 'outfit' ? outfitId : '',
+      weaponId: owned.has(weaponId) && getShopItem(weaponId)?.category === 'weapon' ? weaponId : '',
+      accessoryId:
+        owned.has(accessoryId) && getShopItem(accessoryId)?.category === 'accessory' ? accessoryId : '',
+    },
+  }
+}
 
 function getArrivalSpawn(from: SceneId, to: SceneId): { pos: [number, number, number]; yaw: number } {
   if (to === 'hub') {
@@ -475,9 +499,9 @@ export default function App() {
   const handleAwardDelix = useCallback(
     (amount: number) => {
       if (amount <= 0) return
-      const online = networkSnapshot.status === 'connected'
+      const serverExpected = networkSnapshot.status !== 'offline'
       if (networkClientRef.current?.awardDelix(amount)) return
-      if (online) {
+      if (serverExpected) {
         showToast('Gain non confirmé par le serveur')
         return
       }
@@ -572,6 +596,9 @@ export default function App() {
         onProfileUpdateFailed: () => {
           showToast('Équipement non sauvegardé · vérifie tes articles')
         },
+        onAccountSyncFailed: () => {
+          showToast('Synchronisation du compte impossible · vérifie le serveur')
+        },
         onAccountProfile: (profile) => {
           setAccount(profile)
           const token = loadStoredAuthToken()
@@ -580,23 +607,10 @@ export default function App() {
           if (profile.bestScores.tir !== undefined) saveMg2BestScore(profile.bestScores.tir)
           const savedName = saveNickname(profile.nickname)
           setNickname(savedName)
-          const ownedIds = Array.from(
-            new Set(profile.inventory.map((entry) => entry.itemId).filter((id) => Boolean(getShopItem(id)))),
-          )
-          if (!ownedIds.includes('skin_elf_male')) ownedIds.push('skin_elf_male')
-          const skinId = getSkinItemByAvatarId(normalizeAvatarId(profile.avatarId))?.id ?? 'skin_elf_male'
-          let next: EconomyState = {
-            delix: profile.delix,
-            ownedIds,
-            equipped: {
-              skinId: ownedIds.includes(skinId) ? skinId : 'skin_elf_male',
-              outfitId: profile.equipment.outfitId ?? '',
-              weaponId: profile.equipment.weaponId ?? '',
-              accessoryId: profile.equipment.accessoryId ?? '',
-            },
-          }
+          let next = economyFromAccount(profile)
+          const ownedIds = new Set(next.ownedIds)
           const pendingItemId = pendingShopPurchaseRef.current
-          const shouldEquipPurchased = pendingItemId !== null && ownedIds.includes(pendingItemId)
+          const shouldEquipPurchased = pendingItemId !== null && ownedIds.has(pendingItemId)
           if (shouldEquipPurchased && pendingItemId) {
             next = equipShopItem(next, pendingItemId)
             pendingShopPurchaseRef.current = null
@@ -774,22 +788,13 @@ export default function App() {
         setIsAuthPersistent(result.persistent)
         setAuthToken(token)
         networkClientRef.current?.setAuthToken(token)
-        const accountItems = new Set(result.account.inventory.map((entry) => entry.itemId))
+        if (result.account.bestScores.collecte !== undefined) saveBestTime(result.account.bestScores.collecte)
+        if (result.account.bestScores.tir !== undefined) saveMg2BestScore(result.account.bestScores.tir)
         const savedName = saveNickname(result.account.nickname)
         setNickname(savedName)
-        setEconomy((prev) => {
-          const ownedSet = new Set(prev.ownedIds)
-          for (const itemId of accountItems) {
-            if (getShopItem(itemId)) ownedSet.add(itemId)
-          }
-          const next: EconomyState = {
-            ...prev,
-            delix: result.account.delix,
-            ownedIds: Array.from(ownedSet),
-          }
-          saveEconomyState(next)
-          return next
-        })
+        const next = economyFromAccount(result.account)
+        saveEconomyState(next)
+        setEconomy(next)
       } else if (result.unauthorized) {
         setAccount(null)
         setAuthToken(null)
@@ -810,21 +815,13 @@ export default function App() {
       setIsAuthPersistent(result.persistent)
       saveStoredAuth(result.token, result.account)
       networkClientRef.current?.setAuthToken(result.token)
+      if (result.account.bestScores.collecte !== undefined) saveBestTime(result.account.bestScores.collecte)
+      if (result.account.bestScores.tir !== undefined) saveMg2BestScore(result.account.bestScores.tir)
       const savedName = saveNickname(result.account.nickname)
       setNickname(savedName)
-      setEconomy((prev) => {
-        const ownedSet = new Set(prev.ownedIds)
-        for (const entry of result.account.inventory) {
-          if (getShopItem(entry.itemId)) ownedSet.add(entry.itemId)
-        }
-        const next: EconomyState = {
-          ...prev,
-          delix: result.account.delix,
-          ownedIds: Array.from(ownedSet),
-        }
-        saveEconomyState(next)
-        return next
-      })
+      const next = economyFromAccount(result.account)
+      saveEconomyState(next)
+      setEconomy(next)
       showToast(`Connecté : ${result.account.nickname}`)
     },
     [showToast],
@@ -929,19 +926,30 @@ export default function App() {
 
   const handleChangeNickname = useCallback(
     (nextNickname: string) => {
+      if (networkSnapshot.status !== 'offline' && !networkSnapshot.accountSynced) {
+        showToast('Attends la synchronisation du compte')
+        return
+      }
       const saved = saveNickname(nextNickname)
       setNickname(saved)
       syncProfile(saved, economy)
     },
-    [economy, syncProfile],
+    [economy, networkSnapshot.accountSynced, networkSnapshot.status, showToast, syncProfile],
   )
 
-  const handleChangeColor = useCallback((color: string) => {
-    const saved = savePlayerColor(color)
-    playerColorRef.current = saved
-    setPlayerColor(saved)
-    syncProfile(nicknameRef.current, economy)
-  }, [economy, syncProfile])
+  const handleChangeColor = useCallback(
+    (color: string) => {
+      if (networkSnapshot.status !== 'offline' && !networkSnapshot.accountSynced) {
+        showToast('Attends la synchronisation du compte')
+        return
+      }
+      const saved = savePlayerColor(color)
+      playerColorRef.current = saved
+      setPlayerColor(saved)
+      syncProfile(nicknameRef.current, economy)
+    },
+    [economy, networkSnapshot.accountSynced, networkSnapshot.status, showToast, syncProfile],
+  )
 
   const handleSaveAccount = useCallback(() => {
     setSaveStatus('saving')
@@ -953,6 +961,10 @@ export default function App() {
 
   const handleBuyItem = useCallback(
     (itemId: string) => {
+      if (networkSnapshot.status !== 'offline' && !networkSnapshot.accountSynced) {
+        showToast('Attends la synchronisation du compte')
+        return
+      }
       if (economy.ownedIds.includes(itemId)) {
         setEconomy((prev) => {
           const next = equipShopItem(prev, itemId)
@@ -962,35 +974,44 @@ export default function App() {
         return
       }
 
+      if (
+        networkSnapshot.status !== 'connected' ||
+        !networkSnapshot.accountSynced ||
+        networkSnapshot.roomName !== 'shop'
+      ) {
+        showToast('Attends la connexion au serveur avant d’acheter')
+        return
+      }
+
       pendingShopPurchaseRef.current = itemId
       if (networkClientRef.current?.buyShopItem(itemId)) return
       pendingShopPurchaseRef.current = null
-
-      setEconomy((prev) => {
-        const res = purchaseShopItem(prev, itemId)
-        if (res.ok) {
-          syncProfile(nickname, res.state)
-          if (networkSnapshot.status !== 'connected') {
-            showToast('Achat local · non synchronisé au compte')
-          }
-        } else {
-          showToast(prev.delix < (getShopItem(itemId)?.price ?? 0) ? 'Solde Delix insuffisant' : 'Achat impossible')
-        }
-        return res.state
-      })
+      showToast('Achat non envoyé · vérifie la connexion à la Boutique')
     },
-    [economy.ownedIds, networkSnapshot.status, nickname, showToast, syncProfile],
+    [
+      economy.ownedIds,
+      networkSnapshot.accountSynced,
+      networkSnapshot.roomName,
+      networkSnapshot.status,
+      nickname,
+      showToast,
+      syncProfile,
+    ],
   )
 
   const handleEquipItem = useCallback(
     (itemId: string) => {
+      if (networkSnapshot.status !== 'offline' && !networkSnapshot.accountSynced) {
+        showToast('Attends la synchronisation du compte')
+        return
+      }
       setEconomy((prev) => {
         const next = equipShopItem(prev, itemId)
         syncProfile(nickname, next)
         return next
       })
     },
-    [nickname, syncProfile],
+    [networkSnapshot.accountSynced, networkSnapshot.status, nickname, showToast, syncProfile],
   )
 
   const handleDropItem = useCallback((itemId: string) => {
@@ -1401,6 +1422,7 @@ export default function App() {
         onColorChange={handleChangeColor}
         economy={economy}
         connectionStatus={networkSnapshot.status}
+        accountSynced={networkSnapshot.accountSynced}
         isPersistent={isAuthPersistent}
         saveStatus={saveStatus}
         nearbyPlayers={networkSnapshot.roster}
@@ -1543,6 +1565,11 @@ export default function App() {
       {activeScene === 'shop' && (
         <ShopHUD
           economy={economy}
+          isConnectedToShop={
+            networkSnapshot.status === 'connected' &&
+            networkSnapshot.accountSynced &&
+            networkSnapshot.roomName === 'shop'
+          }
           inspectedItemId={inspectedShopItemId}
           isPinned={shopSelectedId !== null && shopHoveredId === null}
           onBuy={handleBuyItem}

@@ -15,6 +15,7 @@ export interface InventoryBagProps {
   onColorChange: (color: string) => void
   economy: EconomyState
   connectionStatus: ConnectionStatus
+  accountSynced: boolean
   isPersistent: boolean | null
   saveStatus: 'idle' | 'saving' | 'saved' | 'error'
   nearbyPlayers: RemotePlayerSummary[]
@@ -51,6 +52,7 @@ export function InventoryBag({
   onColorChange,
   economy,
   connectionStatus,
+  accountSynced,
   isPersistent,
   saveStatus,
   nearbyPlayers,
@@ -63,7 +65,8 @@ export function InventoryBag({
   const [activeTab, setActiveTab] = useState<BagTab>('all')
   const [selectedTradeTarget, setSelectedTradeTarget] = useState<string>('')
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null)
-  const isOnline = connectionStatus === 'connected'
+  const isOnline = connectionStatus === 'connected' && accountSynced
+  const isSyncingAccount = connectionStatus !== 'offline' && !accountSynced
 
   useEffect(() => {
     if (!isOpen) return
@@ -230,7 +233,7 @@ export function InventoryBag({
               type="button"
               onClick={onSave}
               disabled={!isOnline || saveStatus === 'saving'}
-              title={!isOnline ? 'Connexion au serveur requise pour sauvegarder le compte' : 'Sauvegarder le compte maintenant'}
+              title={!isOnline ? 'Synchronisation du compte requise pour sauvegarder' : 'Sauvegarder le compte maintenant'}
               style={{
                 border: '1px solid rgba(0, 240, 255, 0.55)',
                 borderRadius: '7px',
@@ -332,7 +335,9 @@ export function InventoryBag({
         >
           <span style={{ color: '#cbd5e1', whiteSpace: 'nowrap' }}>Échange :</span>
           {!isOnline ? (
-            <span style={{ color: '#64748b' }}>Hors ligne (mode solo)</span>
+            <span style={{ color: '#64748b' }}>
+              {isSyncingAccount ? 'Synchronisation du compte…' : 'Hors ligne (mode solo)'}
+            </span>
           ) : nearbyPlayers.length === 0 ? (
             <span style={{ color: '#64748b' }}>Aucun autre joueur dans la salle</span>
           ) : (

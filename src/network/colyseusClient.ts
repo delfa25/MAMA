@@ -122,6 +122,7 @@ export interface PlayerProfile {
 
 export interface NetworkSnapshot {
   status: ConnectionStatus
+  accountSynced: boolean
   roomName: SceneId | null
   sessionId: string | null
   playerCount: number
@@ -185,6 +186,7 @@ export interface NetworkEventCallbacks {
   onShopPurchaseResult?: (data: { ok: boolean; itemId: string; reason?: string }) => void
   onAccountSaved?: (ok: boolean, reason?: string) => void
   onProfileUpdateFailed?: () => void
+  onAccountSyncFailed?: () => void
   onAccountProfile?: (profile: {
     id: string
     email: string
@@ -412,6 +414,7 @@ export class MamaNetworkClient {
   private currentProfile: PlayerProfile
   private authToken: string | null = null
   private status: ConnectionStatus = 'offline'
+  private accountSynced = false
   private generation = 0
   private retryTimer: number | null = null
   private disposed = false
@@ -482,6 +485,7 @@ export class MamaNetworkClient {
     const playerCount = this.status === 'connected' ? roster.length + 1 : 1
     this.onSnapshot({
       status: this.status,
+      accountSynced: this.accountSynced,
       roomName: this.currentScene,
       sessionId: this.status === 'connected' ? (this.room?.sessionId ?? null) : null,
       playerCount,
@@ -524,6 +528,7 @@ export class MamaNetworkClient {
 
     const gen = ++this.generation
     this.status = 'connecting'
+    this.accountSynced = false
     this.remotePlayers.clear()
     this.droppedItems.clear()
     this.droppedCoins.clear()
@@ -567,11 +572,13 @@ export class MamaNetworkClient {
       this.room = joined
       this.status = 'connected'
       this.bindRoom(joined, gen)
+      joined.send('account_sync')
       this.emitSnapshot()
     } catch (error) {
       if (gen !== this.generation || this.disposed) return
       this.room = null
       this.status = 'offline'
+      this.accountSynced = false
       this.remotePlayers.clear()
       this.droppedItems.clear()
       this.emitSnapshot()
@@ -781,6 +788,13 @@ export class MamaNetworkClient {
       this.events.onProfileUpdateFailed?.()
     })
 
+    room.onMessage('account_sync_failed', () => {
+      if (gen !== this.generation || this.disposed) return
+      this.accountSynced = false
+      this.emitSnapshot()
+      this.events.onAccountSyncFailed?.()
+    })
+
     room.onMessage('account_profile', (payload: unknown) => {
       if (gen !== this.generation || this.disposed || !payload || typeof payload !== 'object') return
       const p = payload as {
@@ -812,6 +826,8 @@ export class MamaNetworkClient {
         inventory: Array.isArray(p.inventory) ? (p.inventory as { itemId: string; quantity: number }[]) : [],
         bestScores,
       })
+      this.accountSynced = true
+      this.emitSnapshot()
     })
 
     room.onMessage('session_replaced', () => {
@@ -915,6 +931,7 @@ export class MamaNetworkClient {
       if (gen !== this.generation || this.disposed) return
       this.room = null
       this.status = 'offline'
+      this.accountSynced = false
       this.remotePlayers.clear()
       this.droppedItems.clear()
       this.droppedCoins.clear()
@@ -934,7 +951,7 @@ export class MamaNetworkClient {
 
   updateProfile(profile: PlayerProfile): void {
     this.currentProfile = profile
-    if (this.room && this.status === 'connected') {
+    if (this.room && this.status === 'connected' && this.accountSynced) {
       this.room.send('profile', {
         nickname: profile.nickname,
         color: profile.color,
@@ -947,7 +964,7 @@ export class MamaNetworkClient {
   }
 
   submitScore(game: GameId, value: number, nickname: string): void {
-    if (!this.room || this.status !== 'connected') return
+    if (!this.room || this.status !== 'connected' || !this.accountSynced) return
     if (!Number.isFinite(value) || value <= 0) return
     this.room.send('score', { game, value, nickname })
   }
@@ -961,51 +978,51 @@ export class MamaNetworkClient {
   }
 
   dropItem(itemId: string, x: number, z: number): boolean {
-    if (!this.room || this.status !== 'connected') return false
+    if (!this.room || this.status !== 'connected' || !this.accountSynced) return false
     this.room.send('drop_item', { itemId, x, z })
     return true
   }
 
   pickupItem(id: string): boolean {
-    if (!this.room || this.status !== 'connected') return false
+    if (!this.room || this.status !== 'connected' || !this.accountSynced) return false
     this.room.send('pickup_item', { id })
     return true
   }
 
   requestTrade(targetSessionId: string): boolean {
-    if (!this.room || this.status !== 'connected') return false
+    if (!this.room || this.status !== 'connected' || !this.accountSynced) return false
     this.room.send('trade_request', { targetSessionId })
     return true
   }
 
   acceptTrade(tradeId: string): void {
-    this.room?.send('trade_accept', { tradeId })
+    if (this.accountSynced) this.room?.send('trade_accept', { tradeId })
   }
 
   declineTrade(tradeId: string): void {
-    this.room?.send('trade_decline', { tradeId })
+    if (this.accountSynced) this.room?.send('trade_decline', { tradeId })
   }
 
   updateTradeOffer(tradeId: string, items: string[], delix: number): void {
-    this.room?.send('trade_update', { tradeId, items, delix })
+    if (this.accountSynced) this.room?.send('trade_update', { tradeId, items, delix })
   }
 
   confirmTrade(tradeId: string): void {
-    this.room?.send('trade_confirm', { tradeId })
+    if (this.accountSynced) this.room?.send('trade_confirm', { tradeId })
   }
 
   cancelTrade(tradeId: string): void {
-    this.room?.send('trade_cancel', { tradeId })
+    if (this.accountSynced) this.room?.send('trade_cancel', { tradeId })
   }
 
   buyShopItem(itemId: string): boolean {
-    if (!this.room || this.status !== 'connected' || this.currentScene !== 'shop') return false
+    if (!this.room || this.status !== 'connected' || !this.accountSynced || this.currentScene !== 'shop') return false
     this.room.send('shop_buy', { itemId })
     return true
   }
 
   saveAccount(): boolean {
-    if (!this.room || this.status !== 'connected') return false
+    if (!this.room || this.status !== 'connected' || !this.accountSynced) return false
     this.room.send('save_account')
     return true
   }
@@ -1032,7 +1049,7 @@ export class MamaNetworkClient {
   }
 
   pickupCoin(coinId: string): boolean {
-    if (!this.room || this.status !== 'connected') return false
+    if (!this.room || this.status !== 'connected' || !this.accountSynced) return false
     this.room.send('pickup_coin', { id: coinId })
     return true
   }
@@ -1041,6 +1058,7 @@ export class MamaNetworkClient {
     if (
       !this.room ||
       this.status !== 'connected' ||
+      !this.accountSynced ||
       !['terre', 'collecte', 'tir'].includes(this.currentScene ?? '')
     ) return false
     this.room.send('wallet_reward', { amount: Math.round(amount) })

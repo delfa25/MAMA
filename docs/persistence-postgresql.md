@@ -28,6 +28,7 @@ Les tables sont créées et migrées au démarrage si elles sont absentes.
 Un **compte MAMA est obligatoire** pour entrer dans l’univers et rejoindre une room Colyseus. Lorsqu’un joueur est connecté :
 - `onAuth` vérifie obligatoirement le jeton `authToken` avant d’autoriser la connexion (`AUTH_REQUIRED` sinon),
 - le verrouillage anti-double session déconnecte proprement un ancien onglet du même compte,
+- chaque entrée dans le Hub, une planète, une activité ou la Boutique recharge le profil serveur avant de resynchroniser le client,
 - le solde `Delix` est envoyé uniquement au socket privé du joueur (`wallet_update`),
 - les achats, récompenses, pièces Vesper, échanges et transferts d’objets sont validés côté serveur et sauvegardés automatiquement,
 - le pseudo, l’apparence équipée et les records personnels sont sauvegardés automatiquement,

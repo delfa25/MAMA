@@ -8,6 +8,7 @@ import type { EconomyState } from '../../state/economyStore'
 
 export interface ShopHUDProps {
   economy: EconomyState
+  isConnectedToShop: boolean
   inspectedItemId: string | null
   isPinned: boolean
   onBuy: (itemId: string) => void
@@ -18,6 +19,7 @@ export interface ShopHUDProps {
 // Fiche légère d'article affichée au survol, à l'approche ou à la sélection dans la salle Boutique
 export function ShopHUD({
   economy,
+  isConnectedToShop,
   inspectedItemId,
   isPinned,
   onBuy,
@@ -68,6 +70,7 @@ export function ShopHUD({
                 ? economy.equipped.weaponId === item.id
                 : economy.equipped.accessoryId === item.id
         const canAfford = economy.delix >= item.price
+        const canPurchase = isConnectedToShop
         const rarityColor = RARITY_COLORS[item.rarity]
 
         return (
@@ -181,20 +184,24 @@ export function ShopHUD({
               ) : (
                 <button
                   type="button"
-                  disabled={!canAfford}
+                  disabled={!canAfford || !canPurchase}
                   onClick={() => onBuy(item.id)}
                   style={{
                     padding: '7px 14px',
                     borderRadius: '8px',
                     border: 'none',
-                    background: canAfford ? '#fbbf24' : '#334155',
-                    color: canAfford ? '#0b0e14' : '#94a3b8',
+                    background: canAfford && canPurchase ? '#fbbf24' : '#334155',
+                    color: canAfford && canPurchase ? '#0b0e14' : '#94a3b8',
                     fontSize: '12px',
                     fontWeight: 700,
-                    cursor: canAfford ? 'pointer' : 'not-allowed',
+                    cursor: canAfford && canPurchase ? 'pointer' : 'not-allowed',
                   }}
                 >
-                  {canAfford ? `Acheter (${item.price} DLX)` : 'Solde insuffisant'}
+                  {!canPurchase
+                    ? 'Connexion serveur requise'
+                    : canAfford
+                      ? `Acheter (${item.price} DLX)`
+                      : 'Solde insuffisant'}
                 </button>
               )}
             </div>

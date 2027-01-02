@@ -429,12 +429,16 @@ function isValidScore(game: ScoreGame, value: number): boolean {
   return Number.isFinite(value) && value >= minAllowed && value <= maxAllowed
 }
 
-async function sendAccountSnapshot(client: Client, accountId: string): Promise<void> {
+async function sendAccountSnapshot(client: Client, accountId: string): Promise<boolean> {
   try {
     const profile = await loadAccountSnapshot(accountId)
-    if (profile) client.send('account_profile', profile)
+    if (!profile) return false
+    client.send('wallet_update', { delix: profile.delix })
+    client.send('account_profile', profile)
+    return true
   } catch (error) {
     console.error('[persistence] Chargement du compte impossible', error)
+    return false
   }
 }
 
@@ -767,6 +771,13 @@ export class MamaRoom extends Room<MamaState> {
       } catch (error) {
         console.error('[persistence] Sauvegarde manuelle impossible', error)
         client.send('account_saved', { ok: false, reason: 'save_failed' })
+      }
+    })
+
+    this.onMessage('account_sync', async (client: Client) => {
+      const accountId = this.sessionAccounts.get(client.sessionId)
+      if (!accountId || !(await sendAccountSnapshot(client, accountId))) {
+        client.send('account_sync_failed')
       }
     })
 
