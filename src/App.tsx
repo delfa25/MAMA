@@ -13,6 +13,19 @@ import { getPlanet, PLANETS } from './worlds/planets'
 import { ALIEN_BOUNDS, ALIEN_CAMERA_BOUNDS, ALIEN_COLLIDERS } from './worlds/planetLayout'
 import { EARTH_BOUNDS, EARTH_CAMERA_BOUNDS, EARTH_COLLIDERS, EARTH_SPAWN_POS } from './scenes/Earth/earthLayout'
 import {
+  getVesperHeight,
+  VESPER_BOUNDS,
+  VESPER_CAMERA_BOUNDS,
+  VESPER_COLLIDERS,
+  VESPER_SPAWN_POS,
+} from './scenes/Vesper/vesperLayout'
+import {
+  VesperWarzone,
+  type VesperBurstEvent,
+  type VesperTracerEvent,
+} from './scenes/Vesper/VesperWarzone'
+import { VesperHUD, type VesperKillFeedEntry } from './scenes/Vesper/VesperHUD'
+import {
   findNearestAvailableSeat,
   HUB_CAMERA_BOUNDS,
   HUB_COLLIDERS,
@@ -59,7 +72,15 @@ import {
   SHOP_ROOM_BOUNDS,
 } from './scenes/ShopRoom/shopLayout'
 import { ShopHUD } from './scenes/ShopRoom/ShopHUD'
-import { isSfxMuted, playPortal, setSfxMuted } from './utils/sfx'
+import {
+  isSfxMuted,
+  playCoinPickup,
+  playCrossbowShot,
+  playKnifeSlash,
+  playPistolShot,
+  playPortal,
+  setSfxMuted,
+} from './utils/sfx'
 import {
   MamaNetworkClient,
   loadNickname,
@@ -83,6 +104,7 @@ import {
   loadEconomyState,
   purchaseShopItem,
   removeOwnedItem,
+  resetAfterVesperWipe,
   saveEconomyState,
   type EconomyState,
 } from './state/economyStore'
@@ -117,6 +139,7 @@ const INITIAL_NETWORK_SNAPSHOT: NetworkSnapshot = {
   playerCount: 1,
   roster: [],
   droppedItems: [],
+  droppedCoins: [],
 }
 
 const CHAT_HISTORY_LIMIT = 20
@@ -142,6 +165,16 @@ function getArrivalSpawn(from: SceneId, to: SceneId): { pos: [number, number, nu
   }
   if (to === 'terre') {
     return { pos: [EARTH_SPAWN_POS[0], EARTH_SPAWN_POS[1], EARTH_SPAWN_POS[2]], yaw: 0 }
+  }
+  if (to === 'vesper') {
+    return {
+      pos: [
+        VESPER_SPAWN_POS[0],
+        getVesperHeight(VESPER_SPAWN_POS[0], VESPER_SPAWN_POS[2]),
+        VESPER_SPAWN_POS[2],
+      ],
+      yaw: 0,
+    }
   }
   if (getPlanet(to)) return { pos: [0, 0, -17], yaw: 0 }
   // Dos au portail de retour à l'intérieur de Collecte d'Orbes / Stand de Tir / Boutique
@@ -217,10 +250,28 @@ export default function App() {
     createInitialMg2HudState(),
   )
   const [minigame2StartSignal, setMinigame2StartSignal] = useState(0)
-  const [rangeWeaponSlot, setRangeWeaponSlot] = useState<1 | 2>(1)
+  const [rangeWeaponSlot, setRangeWeaponSlot] = useState<1 | 2 | 3>(1)
   const [shotRecoilTrigger, setShotRecoilTrigger] = useState(0)
   const [earthZone, setEarthZone] = useState<'explore' | 'collecte' | 'tir'>('explore')
   const earthZoneRef = useRef<'explore' | 'collecte' | 'tir'>('explore')
+
+  // État PvP local pour la planète de guerre Vesper
+  const [vesperHp, setVesperHp] = useState(100)
+  const [vesperDeaths, setVesperDeaths] = useState(0)
+  const [vesperKills, setVesperKills] = useState(0)
+  const [vesperShieldActive, setVesperShieldActive] = useState(false)
+  const [vesperKillFeed, setVesperKillFeed] = useState<VesperKillFeedEntry[]>([])
+  const [vesperBanner, setVesperBanner] = useState<string | null>(null)
+  const [vesperTracer, setVesperTracer] = useState<VesperTracerEvent | null>(null)
+  const [vesperBurst, setVesperBurst] = useState<VesperBurstEvent | null>(null)
+  const vesperKillSeqRef = useRef(1)
+  const vesperTracerSeqRef = useRef(1)
+  const vesperBurstSeqRef = useRef(1)
+  const vesperLastFireRef = useRef(0)
+  const vesperBannerTimerRef = useRef<number | null>(null)
+  const vesperShieldTimerRef = useRef<number | null>(null)
+  const mySessionIdRef = useRef<string | null>(null)
+  const navigateToRef = useRef<((scene: SceneId) => void) | null>(null)
 
   const slot1Weapon = useMemo(
     () => resolveActiveRangeWeapon(1, economy.ownedIds, economy.equipped.weaponId),
@@ -230,10 +281,20 @@ export default function App() {
     () => resolveActiveRangeWeapon(2, economy.ownedIds, economy.equipped.weaponId),
     [economy.equipped.weaponId, economy.ownedIds],
   )
-  const isShootingActive =
+  const slot3Weapon = useMemo(
+    () => resolveActiveRangeWeapon(3, economy.ownedIds, economy.equipped.weaponId),
+    [economy.equipped.weaponId, economy.ownedIds],
+  )
+  const isRangeShootingActive =
     activeScene === 'tir' || (activeScene === 'terre' && earthZone === 'tir')
+  const isVesperActive = activeScene === 'vesper'
+  const isShootingActive = isRangeShootingActive || isVesperActive
   const activeRangeWeapon = isShootingActive
-    ? (rangeWeaponSlot === 1 ? slot1Weapon : slot2Weapon)
+    ? rangeWeaponSlot === 1
+      ? slot1Weapon
+      : rangeWeaponSlot === 2
+        ? slot2Weapon
+        : slot3Weapon
     : null
 
   const activeSceneRef = useRef<SceneId>('hub')
@@ -268,6 +329,16 @@ export default function App() {
     nicknameRef.current = nickname
   }, [nickname])
 
+  useEffect(() => {
+    mySessionIdRef.current = networkSnapshot.sessionId
+  }, [networkSnapshot.sessionId])
+
+  useEffect(() => {
+    if (networkSnapshot.status === 'connected') {
+      networkClientRef.current?.syncWallet(economy.delix)
+    }
+  }, [economy.delix, networkSnapshot.status])
+
   const syncProfile = useCallback(
     (nextName: string, nextEconomy: EconomyState) => {
       const skin = getShopItem(nextEconomy.equipped.skinId)
@@ -296,6 +367,28 @@ export default function App() {
       setRewardToast(null)
       rewardTimerRef.current = null
     }, TOAST_DURATION_MS)
+  }, [])
+
+  const showVesperBanner = useCallback((text: string, durationMs = 2800) => {
+    if (vesperBannerTimerRef.current !== null) {
+      window.clearTimeout(vesperBannerTimerRef.current)
+    }
+    setVesperBanner(text)
+    vesperBannerTimerRef.current = window.setTimeout(() => {
+      setVesperBanner(null)
+      vesperBannerTimerRef.current = null
+    }, durationMs)
+  }, [])
+
+  const triggerVesperShield = useCallback(() => {
+    if (vesperShieldTimerRef.current !== null) {
+      window.clearTimeout(vesperShieldTimerRef.current)
+    }
+    setVesperShieldActive(true)
+    vesperShieldTimerRef.current = window.setTimeout(() => {
+      setVesperShieldActive(false)
+      vesperShieldTimerRef.current = null
+    }, 3000)
   }, [])
 
   const clearAllBubbles = useCallback(() => {
@@ -467,6 +560,54 @@ export default function App() {
           setWaitingTrade(null)
           showToast(reason === 'busy' ? 'Joueur déjà en échange' : 'Joueur introuvable')
         },
+        onPvpDamaged: (ev) => {
+          setVesperHp(Math.max(0, Math.min(100, Math.round(ev.hp))))
+          showVesperBanner(`Touché par ${ev.attackerNickname} (-${ev.damage} PV)`, 1400)
+        },
+        onPvpKill: (ev) => {
+          const id = vesperKillSeqRef.current++
+          const text = ev.eliminated
+            ? `${ev.killerNickname} a ÉLIMINÉ ${ev.victimNickname} (3/3) !`
+            : `${ev.killerNickname} → ${ev.victimNickname} (${ev.victimDeaths}/3)`
+          setVesperKillFeed((prev) => [...prev.slice(-4), { id, text, eliminated: ev.eliminated }])
+          if (ev.killerId && ev.killerId === mySessionIdRef.current) {
+            setVesperKills((k) => k + 1)
+          }
+        },
+        onPvpRespawn: (ev) => {
+          setVesperHp(100)
+          setVesperDeaths(ev.deaths)
+          const player = playerRef.current
+          if (player) {
+            player.position.set(ev.x, getVesperHeight(ev.x, ev.z), ev.z)
+          }
+          snapRequestedRef.current = true
+          triggerVesperShield()
+          showVesperBanner(`Éliminé par ${ev.killerNickname} · ${3 - ev.deaths} vie(s) restante(s)`)
+        },
+        onPvpEliminated: (ev) => {
+          setVesperBurst({ id: vesperBurstSeqRef.current++, x: ev.x, z: ev.z })
+          if (ev.sessionId !== mySessionIdRef.current) {
+            showVesperBanner(`${ev.nickname} a explosé en ${ev.totalBounty} DLX !`, 3200)
+          }
+        },
+        onPvpWipe: (ev) => {
+          setEconomy((prev) => {
+            const next = resetAfterVesperWipe(prev, ev.newDelix)
+            syncProfile(nicknameRef.current, next)
+            return next
+          })
+          setVesperHp(100)
+          setVesperDeaths(0)
+          setVesperKills(0)
+          setVesperShieldActive(false)
+          showToast(`3e mort ! Tout perdu · ${ev.newDelix} DLX laissés pour recommencer`)
+          navigateToRef.current?.('hub')
+        },
+        onCoinPicked: (ev) => {
+          playCoinPickup()
+          showToast(`+${ev.amount} Delix ramassé`)
+        },
       },
     )
     networkClientRef.current = client
@@ -485,8 +626,14 @@ export default function App() {
       if (rewardTimerRef.current !== null) {
         window.clearTimeout(rewardTimerRef.current)
       }
+      if (vesperBannerTimerRef.current !== null) {
+        window.clearTimeout(vesperBannerTimerRef.current)
+      }
+      if (vesperShieldTimerRef.current !== null) {
+        window.clearTimeout(vesperShieldTimerRef.current)
+      }
     }
-  }, [handleChatHistory, handleChatMessage, showToast, syncProfile])
+  }, [handleChatHistory, handleChatMessage, showToast, showVesperBanner, syncProfile, triggerVesperShield])
 
   // Vérifie la session sauvegardée au démarrage (compte obligatoire pour entrer)
   useEffect(() => {
@@ -755,6 +902,17 @@ export default function App() {
         setShopHoveredId(null)
         setShopNearbyId(null)
       }
+      if (scene === 'vesper') {
+        setVesperHp(100)
+        setVesperDeaths(0)
+        setVesperKills(0)
+        setVesperKillFeed([])
+        triggerVesperShield()
+        showVesperBanner('Bouclier 3 s actif · 3 morts = perte totale', 2600)
+      } else {
+        setVesperShieldActive(false)
+        setVesperBanner(null)
+      }
 
       setActiveSeat(null)
       setNearbySeat(null)
@@ -763,7 +921,11 @@ export default function App() {
       isTransitioningRef.current = false
       transitionTimerRef.current = null
     }, FADE_HALF_DURATION_MS)
-  }, [])
+  }, [showVesperBanner, triggerVesperShield])
+
+  useEffect(() => {
+    navigateToRef.current = navigateTo
+  }, [navigateTo])
 
   const handleToggleMute = useCallback(() => {
     setIsMuted((prev) => {
@@ -787,6 +949,72 @@ export default function App() {
 
   const handleStartMiniGame2 = useCallback(() => {
     setMinigame2StartSignal((n) => n + 1)
+  }, [])
+
+  const fireVesperFeedback = useCallback(
+    (toX: number, toY: number, toZ: number): boolean => {
+      const weapon =
+        rangeWeaponSlot === 1 ? slot1Weapon : rangeWeaponSlot === 2 ? slot2Weapon : slot3Weapon
+      const now = performance.now()
+      const cooldownMs = Math.max(120, Math.round(weapon.fireCooldownMs))
+      if (now - vesperLastFireRef.current < cooldownMs) return false
+      vesperLastFireRef.current = now
+
+      const player = playerRef.current
+      const fromX = player ? player.position.x : 0
+      const fromY = (player ? player.position.y : 0) + 1.32
+      const fromZ = player ? player.position.z : 0
+
+      if (weapon.kind === 'knife') {
+        playKnifeSlash()
+      } else if (weapon.kind === 'crossbow') {
+        playCrossbowShot(weapon.id === 'weapon_precision_crossbow')
+      } else {
+        playPistolShot(weapon.id === 'weapon_tactical_pistol')
+      }
+
+      setShotRecoilTrigger((n) => n + 1)
+      if (weapon.kind !== 'knife') {
+        setVesperTracer({
+          id: vesperTracerSeqRef.current++,
+          fromX,
+          fromY,
+          fromZ,
+          toX,
+          toY,
+          toZ,
+          color: weapon.tracerColor,
+        })
+      }
+      return true
+    },
+    [rangeWeaponSlot, slot1Weapon, slot2Weapon, slot3Weapon],
+  )
+
+  const handleVesperAttackPlayer = useCallback(
+    (targetSessionId: string) => {
+      if (activeSceneRef.current !== 'vesper') return
+      const target = remotePlayersRef.current.get(targetSessionId)
+      if (!target || !target.alive) return
+      const weapon =
+        rangeWeaponSlot === 1 ? slot1Weapon : rangeWeaponSlot === 2 ? slot2Weapon : slot3Weapon
+      const ty = getVesperHeight(target.x, target.z) + 1.15
+      if (!fireVesperFeedback(target.x, ty, target.z)) return
+      networkClientRef.current?.sendPvpAttack(targetSessionId, weapon.id)
+    },
+    [fireVesperFeedback, rangeWeaponSlot, slot1Weapon, slot2Weapon, slot3Weapon],
+  )
+
+  const handleVesperFireMiss = useCallback(
+    (tx: number, ty: number, tz: number) => {
+      if (activeSceneRef.current !== 'vesper') return
+      fireVesperFeedback(tx, ty, tz)
+    },
+    [fireVesperFeedback],
+  )
+
+  const handleVesperPickupCoin = useCallback((coinId: string) => {
+    networkClientRef.current?.pickupCoin(coinId)
   }, [])
 
   const tradeBlocking = activeTrade !== null
@@ -989,15 +1217,32 @@ export default function App() {
         />
       )}
 
-      {isShootingActive && (
+      {isRangeShootingActive && (
         <MiniGame2HUD
           hud={minigame2Hud}
           disableShortcuts={shortcutsDisabled}
-          activeSlot={rangeWeaponSlot}
+          activeSlot={rangeWeaponSlot === 3 ? 1 : rangeWeaponSlot}
           slot1Weapon={slot1Weapon}
           slot2Weapon={slot2Weapon}
           onSelectSlot={setRangeWeaponSlot}
           onStart={handleStartMiniGame2}
+        />
+      )}
+
+      {isVesperActive && (
+        <VesperHUD
+          hp={vesperHp}
+          deaths={vesperDeaths}
+          kills={vesperKills}
+          shieldActive={vesperShieldActive}
+          activeSlot={rangeWeaponSlot}
+          slot1Weapon={slot1Weapon}
+          slot2Weapon={slot2Weapon}
+          slot3Weapon={slot3Weapon}
+          killFeed={vesperKillFeed}
+          banner={vesperBanner}
+          disableShortcuts={shortcutsDisabled}
+          onSelectSlot={setRangeWeaponSlot}
         />
       )}
 
@@ -1035,11 +1280,36 @@ export default function App() {
         <XR store={store}>
           <Lighting />
           <HubEnvironment
-            fogNear={activePlanet ? (activePlanet.id === 'terre' ? 48 : 40) : 12}
-            fogFar={activePlanet ? (activePlanet.id === 'terre' ? 165 : 145) : 46}
+            fogNear={
+              activeScene === 'vesper'
+                ? 55
+                : activePlanet
+                  ? (activePlanet.id === 'terre' ? 48 : 40)
+                  : 12
+            }
+            fogFar={
+              activeScene === 'vesper'
+                ? 185
+                : activePlanet
+                  ? (activePlanet.id === 'terre' ? 165 : 145)
+                  : 46
+            }
           />
 
-          {activePlanet && (
+          {activeScene === 'vesper' && (
+            <VesperWarzone
+              playerRef={playerRef}
+              cooldownUntilRef={cooldownUntilRef}
+              droppedCoins={networkSnapshot.droppedCoins}
+              tracerEvent={vesperTracer}
+              burstEvent={vesperBurst}
+              onPickupCoin={handleVesperPickupCoin}
+              onFireMiss={handleVesperFireMiss}
+              onExit={() => navigateTo('hub')}
+            />
+          )}
+
+          {activePlanet && activePlanet.id !== 'vesper' && (
             <PlanetRegion
               key={activePlanet.id}
               planet={activePlanet}
@@ -1141,6 +1411,9 @@ export default function App() {
             remotePlayersRef={remotePlayersRef}
             roster={networkSnapshot.roster}
             chatBubbles={activeBubbles}
+            getGroundY={isVesperActive ? getVesperHeight : undefined}
+            showCombatHud={isVesperActive}
+            onPlayerClick={isVesperActive ? handleVesperAttackPlayer : undefined}
           />
 
           <AvatarController
@@ -1159,8 +1432,11 @@ export default function App() {
             activeRangeWeaponId={activeRangeWeapon?.id ?? null}
             recoilTrigger={shotRecoilTrigger}
             color={playerColor}
+            getGroundY={isVesperActive ? getVesperHeight : undefined}
             roomBounds={
-              activePlanet
+              activeScene === 'vesper'
+                ? VESPER_BOUNDS
+                : activePlanet
                 ? (activePlanet.id === 'terre' ? EARTH_BOUNDS : ALIEN_BOUNDS)
                 : activeScene === 'hub'
                 ? HUB_ROOM_BOUNDS
@@ -1173,7 +1449,9 @@ export default function App() {
                       : undefined
             }
             colliders={
-              activePlanet
+              activeScene === 'vesper'
+                ? VESPER_COLLIDERS
+                : activePlanet
                 ? activePlanet.id === 'terre' ? EARTH_COLLIDERS : ALIEN_COLLIDERS
                 : activeScene === 'hub'
                 ? HUB_COLLIDERS
@@ -1197,8 +1475,11 @@ export default function App() {
             cameraYawRef={cameraYawRef}
             snapRequestedRef={snapRequestedRef}
             isRunningRef={isRunningRef}
+            getGroundY={isVesperActive ? getVesperHeight : undefined}
             roomBounds={
-              activePlanet
+              activeScene === 'vesper'
+                ? VESPER_CAMERA_BOUNDS
+                : activePlanet
                 ? (activePlanet.id === 'terre' ? EARTH_CAMERA_BOUNDS : ALIEN_CAMERA_BOUNDS)
                 : activeScene === 'hub'
                 ? HUB_CAMERA_BOUNDS

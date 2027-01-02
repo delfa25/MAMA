@@ -757,6 +757,14 @@ export function HUD({
                 d’armes optimisées s’achètent à la <em>Boutique</em>.
               </div>
               <div>
+                <strong style={{ color: '#f97316' }}>Vesper · Zone de Guerre (PvP) :</strong>{' '}
+                immense champ de bataille vallonné (armes <em>1</em> Pistolet / <em>2</em> Arbalète
+                / <em>3</em> Couteau, clique un joueur pour attaquer). Après{' '}
+                <strong>3 morts</strong>, le joueur perd tout et retourne au Hub avec{' '}
+                <em>50 DLX</em> ; seuls ses <em>Delix</em> tombent au sol en pièces ramassables par
+                les autres.
+              </div>
+              <div>
                 <strong style={{ color: '#f8fafc' }}>Chat, Émotes &amp; Salon :</strong> appuie sur{' '}
                 <em>T</em> pour discuter (<em>Échap</em> pour fermer), clique sur <em>Émotes</em>{' '}
                 (ou <em>1 / 2 / 3</em>) pour <em>Salut / Danse / Bravo</em>, et sur <em>E</em> (ou

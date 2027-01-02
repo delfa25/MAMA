@@ -31,6 +31,8 @@ const RATE_MAX_ATTEMPTS = 20
 
 const ALLOWED_AVATARS = new Set([
   'mama_self',
+  'mama_anime',
+  'mama_body',
   'elf_male',
   'elf_female',
   'orc_male',

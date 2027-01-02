@@ -23,6 +23,10 @@ export interface RemotePlayerData {
   outfitId: string
   weaponId: string
   accessoryId: string
+  hp: number
+  deaths: number
+  kills: number
+  alive: boolean
 }
 
 export interface RemotePlayerSummary {
@@ -35,6 +39,10 @@ export interface RemotePlayerSummary {
   outfitId: string
   weaponId: string
   accessoryId: string
+  hp: number
+  deaths: number
+  kills: number
+  alive: boolean
 }
 
 export interface DroppedItemData {
@@ -44,6 +52,58 @@ export interface DroppedItemData {
   z: number
   droppedBy: string
   ts: number
+}
+
+export interface DroppedCoinData {
+  id: string
+  amount: number
+  x: number
+  y: number
+  z: number
+  ts: number
+}
+
+export interface PvpDamagedEvent {
+  hp: number
+  damage: number
+  attackerNickname: string
+}
+
+export interface PvpKillEvent {
+  killerId: string
+  killerNickname: string
+  victimId: string
+  victimNickname: string
+  victimDeaths: number
+  eliminated: boolean
+  weaponId: string
+}
+
+export interface PvpRespawnEvent {
+  x: number
+  z: number
+  deaths: number
+  killerNickname: string
+}
+
+export interface PvpEliminatedEvent {
+  sessionId: string
+  nickname: string
+  killerNickname: string
+  x: number
+  z: number
+  coinCount: number
+  totalBounty: number
+}
+
+export interface PvpWipeEvent {
+  newDelix: number
+  killerNickname: string
+}
+
+export interface CoinPickedEvent {
+  id: string
+  amount: number
 }
 
 export interface PlayerProfile {
@@ -62,6 +122,7 @@ export interface NetworkSnapshot {
   playerCount: number
   roster: RemotePlayerSummary[]
   droppedItems: DroppedItemData[]
+  droppedCoins: DroppedCoinData[]
 }
 
 export interface ChatMessage {
@@ -130,6 +191,12 @@ export interface NetworkEventCallbacks {
   onTradeComplete?: (data: TradeCompleteEvent) => void
   onTradeCancelled?: (data: { tradeId: string; reason: string }) => void
   onTradeError?: (data: { reason: string }) => void
+  onPvpDamaged?: (data: PvpDamagedEvent) => void
+  onPvpKill?: (data: PvpKillEvent) => void
+  onPvpRespawn?: (data: PvpRespawnEvent) => void
+  onPvpEliminated?: (data: PvpEliminatedEvent) => void
+  onPvpWipe?: (data: PvpWipeEvent) => void
+  onCoinPicked?: (data: CoinPickedEvent) => void
 }
 
 const CHAT_MAX_LENGTH = 140
@@ -262,6 +329,10 @@ interface RawRemotePlayer {
   outfitId?: string
   weaponId?: string
   accessoryId?: string
+  hp?: number
+  deaths?: number
+  kills?: number
+  alive?: boolean
 }
 
 interface RawDroppedItem {
@@ -270,6 +341,15 @@ interface RawDroppedItem {
   x: number
   z: number
   droppedBy: string
+  ts: number
+}
+
+interface RawDroppedCoin {
+  id: string
+  amount: number
+  x: number
+  y: number
+  z: number
   ts: number
 }
 
@@ -282,11 +362,16 @@ interface RawMamaState {
     get: (key: string) => RawDroppedItem | undefined
     size: number
   }
+  droppedCoins: {
+    get: (key: string) => RawDroppedCoin | undefined
+    size: number
+  }
 }
 
 export class MamaNetworkClient {
   readonly remotePlayers = new Map<string, RemotePlayerData>()
   readonly droppedItems = new Map<string, DroppedItemData>()
+  readonly droppedCoins = new Map<string, DroppedCoinData>()
 
   private client: Client
   private room: Room<RawMamaState> | null = null
@@ -343,12 +428,21 @@ export class MamaNetworkClient {
         outfitId: p.outfitId,
         weaponId: p.weaponId,
         accessoryId: p.accessoryId,
+        hp: p.hp,
+        deaths: p.deaths,
+        kills: p.kills,
+        alive: p.alive,
       })
     })
 
     const droppedList: DroppedItemData[] = []
     this.droppedItems.forEach((d) => {
       droppedList.push({ ...d })
+    })
+
+    const coinList: DroppedCoinData[] = []
+    this.droppedCoins.forEach((c) => {
+      coinList.push({ ...c })
     })
 
     const playerCount = this.status === 'connected' ? roster.length + 1 : 1
@@ -359,6 +453,7 @@ export class MamaNetworkClient {
       playerCount,
       roster,
       droppedItems: droppedList,
+      droppedCoins: coinList,
     })
   }
 
@@ -396,6 +491,7 @@ export class MamaNetworkClient {
     this.status = 'connecting'
     this.remotePlayers.clear()
     this.droppedItems.clear()
+    this.droppedCoins.clear()
     this.events.onChatHistory?.([])
     this.events.onTradeCancelled?.({ tradeId: '', reason: 'scene_changed' })
     this.emitSnapshot()
@@ -468,6 +564,10 @@ export class MamaNetworkClient {
         outfitId: typeof player.outfitId === 'string' ? player.outfitId : '',
         weaponId: typeof player.weaponId === 'string' ? player.weaponId : '',
         accessoryId: typeof player.accessoryId === 'string' ? player.accessoryId : '',
+        hp: typeof player.hp === 'number' ? player.hp : 100,
+        deaths: typeof player.deaths === 'number' ? player.deaths : 0,
+        kills: typeof player.kills === 'number' ? player.kills : 0,
+        alive: player.alive !== false,
       })
       this.emitSnapshot()
 
@@ -481,6 +581,10 @@ export class MamaNetworkClient {
         const nextOutfitId = typeof player.outfitId === 'string' ? player.outfitId : ''
         const nextWeaponId = typeof player.weaponId === 'string' ? player.weaponId : ''
         const nextAccessoryId = typeof player.accessoryId === 'string' ? player.accessoryId : ''
+        const nextHp = typeof player.hp === 'number' ? player.hp : entry.hp
+        const nextDeaths = typeof player.deaths === 'number' ? player.deaths : entry.deaths
+        const nextKills = typeof player.kills === 'number' ? player.kills : entry.kills
+        const nextAlive = player.alive !== false
         const metaChanged =
           entry.nickname !== player.nickname ||
           entry.color !== player.color ||
@@ -489,7 +593,11 @@ export class MamaNetworkClient {
           entry.avatarId !== nextAvatarId ||
           entry.outfitId !== nextOutfitId ||
           entry.weaponId !== nextWeaponId ||
-          entry.accessoryId !== nextAccessoryId
+          entry.accessoryId !== nextAccessoryId ||
+          entry.hp !== nextHp ||
+          entry.deaths !== nextDeaths ||
+          entry.kills !== nextKills ||
+          entry.alive !== nextAlive
 
         entry.x = player.x
         entry.z = player.z
@@ -502,6 +610,10 @@ export class MamaNetworkClient {
         entry.outfitId = nextOutfitId
         entry.weaponId = nextWeaponId
         entry.accessoryId = nextAccessoryId
+        entry.hp = nextHp
+        entry.deaths = nextDeaths
+        entry.kills = nextKills
+        entry.alive = nextAlive
 
         if (metaChanged) {
           this.emitSnapshot()
@@ -533,6 +645,27 @@ export class MamaNetworkClient {
     // @ts-expect-error -- voir commentaire ci-dessus
     $(room.state).droppedItems.onRemove((_drop: RawDroppedItem, id: string) => {
       if (this.droppedItems.delete(id)) {
+        this.emitSnapshot()
+      }
+    })
+
+    // Pièces de Delix tombées au sol sur Vesper
+    // @ts-expect-error -- voir commentaire ci-dessus
+    $(room.state).droppedCoins.onAdd((coin: RawDroppedCoin, id: string) => {
+      this.droppedCoins.set(id, {
+        id: coin.id || id,
+        amount: coin.amount,
+        x: coin.x,
+        y: coin.y,
+        z: coin.z,
+        ts: coin.ts,
+      })
+      this.emitSnapshot()
+    })
+
+    // @ts-expect-error -- voir commentaire ci-dessus
+    $(room.state).droppedCoins.onRemove((_coin: RawDroppedCoin, id: string) => {
+      if (this.droppedCoins.delete(id)) {
         this.emitSnapshot()
       }
     })
@@ -642,12 +775,43 @@ export class MamaNetworkClient {
       this.events.onTradeError?.(payload)
     })
 
+    room.onMessage('pvp_damaged', (payload: PvpDamagedEvent) => {
+      if (gen !== this.generation || this.disposed) return
+      this.events.onPvpDamaged?.(payload)
+    })
+
+    room.onMessage('pvp_kill', (payload: PvpKillEvent) => {
+      if (gen !== this.generation || this.disposed) return
+      this.events.onPvpKill?.(payload)
+    })
+
+    room.onMessage('pvp_respawn', (payload: PvpRespawnEvent) => {
+      if (gen !== this.generation || this.disposed) return
+      this.events.onPvpRespawn?.(payload)
+    })
+
+    room.onMessage('pvp_eliminated', (payload: PvpEliminatedEvent) => {
+      if (gen !== this.generation || this.disposed) return
+      this.events.onPvpEliminated?.(payload)
+    })
+
+    room.onMessage('pvp_wipe', (payload: PvpWipeEvent) => {
+      if (gen !== this.generation || this.disposed) return
+      this.events.onPvpWipe?.(payload)
+    })
+
+    room.onMessage('coin_picked', (payload: CoinPickedEvent) => {
+      if (gen !== this.generation || this.disposed) return
+      this.events.onCoinPicked?.(payload)
+    })
+
     room.onLeave(() => {
       if (gen !== this.generation || this.disposed) return
       this.room = null
       this.status = 'offline'
       this.remotePlayers.clear()
       this.droppedItems.clear()
+      this.droppedCoins.clear()
       this.emitSnapshot()
       this.scheduleRetry()
     })
@@ -728,6 +892,24 @@ export class MamaNetworkClient {
     this.room?.send('trade_cancel', { tradeId })
   }
 
+  sendPvpAttack(targetSessionId: string, weaponId: string): boolean {
+    if (!this.room || this.status !== 'connected') return false
+    this.room.send('pvp_attack', { targetSessionId, weaponId })
+    return true
+  }
+
+  pickupCoin(coinId: string): boolean {
+    if (!this.room || this.status !== 'connected') return false
+    this.room.send('pickup_coin', { id: coinId })
+    return true
+  }
+
+  syncWallet(delix: number): void {
+    if (!this.room || this.status !== 'connected') return
+    if (!Number.isFinite(delix) || delix < 0) return
+    this.room.send('wallet_sync', { delix: Math.floor(delix) })
+  }
+
   // Envoi throttlé (~15 Hz) pour position/rotation, et immédiat dès que anim ou seatId change
   sendMove(x: number, z: number, rotY: number, anim: AvatarAnim, seatId = ''): void {
     this.latestX = x
@@ -765,6 +947,7 @@ export class MamaNetworkClient {
     this.clearRetryTimer()
     this.remotePlayers.clear()
     this.droppedItems.clear()
+    this.droppedCoins.clear()
     if (this.room) {
       const prevRoom = this.room
       this.room = null

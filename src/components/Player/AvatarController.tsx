@@ -48,6 +48,7 @@ export interface AvatarControllerProps {
   onRequestStand?: () => void
   onNearbySeatChange?: (seat: SeatSpot | null) => void
   onMoveSample?: (x: number, z: number, rotY: number, anim: AvatarAnim, seatId: string) => void
+  getGroundY?: (x: number, z: number) => number
   walkSpeed?: number
   runSpeed?: number
   bounds?: number
@@ -99,6 +100,7 @@ export function AvatarController({
   onRequestStand,
   onNearbySeatChange,
   onMoveSample,
+  getGroundY,
   walkSpeed = 4.5,
   runSpeed = 8.0,
   bounds = 45,
@@ -275,6 +277,7 @@ export function AvatarController({
 
     if (!isMoving || performance.now() < standingCooldownRef.current) {
       isRunningRef.current = false
+      player.position.y = getGroundY ? getGroundY(player.position.x, player.position.z) : 0
 
       // Gestion de l'émote active et retour automatique vers 'idle'
       const currentEmote = activeEmoteRef.current
@@ -342,6 +345,7 @@ export function AvatarController({
       player.position.x = Math.max(-bounds, Math.min(bounds, rawX))
       player.position.z = Math.max(-bounds, Math.min(bounds, rawZ))
     }
+    player.position.y = getGroundY ? getGroundY(player.position.x, player.position.z) : 0
 
     // Orientation fluide vers la direction de déplacement
     const targetYaw = Math.atan2(moveX, moveZ)

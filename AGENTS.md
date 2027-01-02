@@ -11,7 +11,9 @@ Le Hub est la capitale virtuelle de MAMA. Les portails relient des lieux reconna
 Le modèle de navigation est **univers → capitale → planète → région → activités**. Les portails du Hub donnent accès aux planètes. Une région est librement explorable et peut accueillir plusieurs activités facultatives. Les défis ne définissent pas la destination du portail.
 
 - Le catalogue `src/worlds/planets.ts` définit les identifiants, noms, régions, couleurs et portes des planètes.
-- Terre propose la grande vallée forestière à l’air libre hébergeant les vrais défis bien distants (**Collecte d’Orbes** à l’ouest, **Stand de Tir** à l’est) rémunérés en Delix (`MiniGame1` et `MiniGame2` avec `openAir` et `origin`). Vesper (désert de verre) et Nacre (archipel azur) sont de grandes régions ouvertes sans anciens semblants de jeux.
+- Terre propose la grande vallée forestière à l’air libre hébergeant les vrais défis bien distants (**Collecte d’Orbes** à l’ouest, **Stand de Tir** à l’est) rémunérés en Delix (`MiniGame1` et `MiniGame2` avec `openAir` et `origin`).
+- **Vesper (Zone de Guerre PvP)** : très vaste champ de bataille vallonné (`224×224 m`, relief continu `getVesperHeight`, bunkers, barricades, cratères, pylônes et feux). Combat temps réel via `1` Pistolet / `2` Arbalète / `3` Couteau (`pvp_attack` autoritaire côté serveur). Après **3 morts**, la victime retourne au Hub sans inventaire/équipement avec **50 DLX** (`resetAfterVesperWipe`), et **seuls ses Delix** tombent en pièces dorées (`droppedCoins`) ramassables par les autres (`pickup_coin` atomique).
+- Nacre (archipel azur) est une grande région ouverte sans anciens semblants de jeux.
 - `PlanetLandscape` et `EarthLandscape` produisent les décors procéduraux. Garder les limites, collisions et points d’intérêt cohérents.
 - Chaque planète active possède une room Colyseus distincte. Ajouter les nouvelles rooms au serveur et documenter les activités dans le tutoriel.
 - Les anciens mini-jeux restent dans le code pour une éventuelle réintégration comme activités de région. Le Hub ne les expose plus directement. La boutique reste un service du Hub.
@@ -57,7 +59,7 @@ Le modèle de navigation est **univers → capitale → planète → région →
 - Keep `resolve.dedupe: ['three']` in `vite.config.ts` so `three` is never duplicated.
 - Never override camera pose or projection matrix while `gl.xr.isPresenting` is true.
 - Prefer Web Audio API synthesis (`src/utils/sfx.ts`), cached procedural PBR `CanvasTexture` (`src/procedural/textures.ts`, `<= 512 px`), and 100% procedural geometry (`ProceduralAvatar.tsx`, `src/procedural/`) over heavy external `.glb` assets (the sole optional `.glb` exception is the personal avatar `/models/mama_self.glb` via `SelfAvatarGLB.tsx`).
-- Never allow click-to-trade directly on 3D remote avatars; trades are initiated exclusively through the Sac (`InventoryBag.tsx`) with mutual consent and confirmation.
+- Never allow click-to-trade directly on 3D remote avatars; trades are initiated exclusively through the Sac (`InventoryBag.tsx`) with mutual consent and confirmation. Clicking a remote 3D avatar is strictly reserved for PvP attacks inside Vesper (`activeScene === 'vesper'`).
 
 ## Multiplayer (Colyseus)
 

@@ -20,8 +20,8 @@ export const PLANETS: readonly PlanetDefinition[] = [
   {
     id: 'vesper',
     name: 'Vesper',
-    region: 'Désert de verre',
-    color: '#c084fc',
+    region: 'Zone de Guerre',
+    color: '#f97316',
     gate: [6.6, 0, -9],
   },
   {

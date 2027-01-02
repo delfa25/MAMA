@@ -1,5 +1,5 @@
 import { useRef, type RefObject } from 'react'
-import { useFrame } from '@react-three/fiber'
+import { useFrame, type ThreeEvent } from '@react-three/fiber'
 import { Text } from '@react-three/drei'
 import type { Group } from 'three'
 import type { RemotePlayerData, RemotePlayerSummary } from '../../network/colyseusClient'
@@ -11,6 +11,9 @@ export interface RemotePlayersProps {
   remotePlayersRef: RefObject<Map<string, RemotePlayerData>>
   roster: RemotePlayerSummary[]
   chatBubbles?: Record<string, string>
+  getGroundY?: (x: number, z: number) => number
+  showCombatHud?: boolean
+  onPlayerClick?: (sessionId: string) => void
 }
 
 interface RemoteAvatarProps {
@@ -22,7 +25,12 @@ interface RemoteAvatarProps {
   outfitId: string
   weaponId: string
   accessoryId: string
+  hp: number
+  alive: boolean
   chatBubble?: string
+  getGroundY?: (x: number, z: number) => number
+  showCombatHud?: boolean
+  onPlayerClick?: (sessionId: string) => void
   remotePlayersRef: RefObject<Map<string, RemotePlayerData>>
 }
 
@@ -37,7 +45,12 @@ function RemoteAvatar({
   outfitId,
   weaponId,
   accessoryId,
+  hp,
+  alive,
   chatBubble,
+  getGroundY,
+  showCombatHud = false,
+  onPlayerClick,
   remotePlayersRef,
 }: RemoteAvatarProps) {
   const rootRef = useRef<Group | null>(null)
@@ -56,7 +69,8 @@ function RemoteAvatar({
 
     if (!initializedRef.current) {
       initializedRef.current = true
-      root.position.set(data.x, 0, data.z)
+      const groundY = getGroundY ? getGroundY(data.x, data.z) : 0
+      root.position.set(data.x, groundY, data.z)
       body.rotation.y = data.rotY
     } else {
       const dx = data.x - root.position.x
@@ -75,6 +89,7 @@ function RemoteAvatar({
         while (angleDiff < -Math.PI) angleDiff += Math.PI * 2
         body.rotation.y += angleDiff * alpha
       }
+      root.position.y = getGroundY ? getGroundY(root.position.x, root.position.z) : 0
     }
 
     // Oriente le pseudo vers la caméra (zéro allocation d'objet)
@@ -85,8 +100,18 @@ function RemoteAvatar({
     }
   })
 
+  if (!alive) return null
+
   const baseLabelHeight = getAvatarDef(avatarId).labelHeight
   const labelHeight = anim === 'sit' ? baseLabelHeight - 0.34 : baseLabelHeight
+  const hpRatio = Math.max(0, Math.min(1, hp / 100))
+  const hpColor = hpRatio > 0.55 ? '#22c55e' : hpRatio > 0.25 ? '#f59e0b' : '#ef4444'
+
+  const handleClick = (event: ThreeEvent<MouseEvent>) => {
+    if (!onPlayerClick) return
+    event.stopPropagation()
+    onPlayerClick(sessionId)
+  }
 
   return (
     <group ref={rootRef} name={`remote-player-${sessionId}`}>
@@ -101,6 +126,14 @@ function RemoteAvatar({
         />
       </group>
 
+      {/* Hitbox invisible cliquable uniquement en combat PvP sur Vesper */}
+      {onPlayerClick && (
+        <mesh position={[0, 1.0, 0]} onClick={handleClick}>
+          <cylinderGeometry args={[0.55, 0.55, 2.0, 8]} />
+          <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+        </mesh>
+      )}
+
       <group ref={labelRef} position={[0, labelHeight, 0]}>
         <Text
           fontSize={0.22}
@@ -112,6 +145,18 @@ function RemoteAvatar({
         >
           {nickname}
         </Text>
+        {showCombatHud && (
+          <group position={[0, -0.09, 0]}>
+            <mesh>
+              <planeGeometry args={[0.92, 0.1]} />
+              <meshBasicMaterial color="#090c12" />
+            </mesh>
+            <mesh position={[(hpRatio - 1) * 0.43, 0, 0.005]}>
+              <planeGeometry args={[Math.max(0.02, 0.86 * hpRatio), 0.068]} />
+              <meshBasicMaterial color={hpColor} toneMapped={false} />
+            </mesh>
+          </group>
+        )}
       </group>
 
       <ChatBubble text={chatBubble} color={color} yOffset={labelHeight + 0.48} />
@@ -124,6 +169,9 @@ export function RemotePlayers({
   remotePlayersRef,
   roster,
   chatBubbles,
+  getGroundY,
+  showCombatHud = false,
+  onPlayerClick,
 }: RemotePlayersProps) {
   return (
     <group name="remote-players">
@@ -138,7 +186,12 @@ export function RemotePlayers({
           outfitId={player.outfitId}
           weaponId={player.weaponId}
           accessoryId={player.accessoryId}
+          hp={player.hp}
+          alive={player.alive}
           chatBubble={chatBubbles?.[player.sessionId]}
+          getGroundY={getGroundY}
+          showCombatHud={showCombatHud}
+          onPlayerClick={onPlayerClick}
           remotePlayersRef={remotePlayersRef}
         />
       ))}

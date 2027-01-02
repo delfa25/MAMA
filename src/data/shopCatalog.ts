@@ -9,6 +9,7 @@ export type WeaponShape =
   | 'cyber_katana'
   | 'tactical_pistol'
   | 'precision_crossbow'
+  | 'combat_knife'
 export type AccessoryShape = 'golden_crown' | 'cyber_visor' | 'holo_wings'
 export type AttachSlot = 'rightHand' | 'head' | 'back'
 
@@ -72,6 +73,26 @@ export const SHOP_CATALOG: readonly ShopItem[] = [
     rarity: 'epic',
     color: '#00f0ff',
     avatarId: 'mama_self',
+  },
+  {
+    id: 'skin_mama_anime',
+    name: 'MAMA Street',
+    description: 'Version stylisée procédurale : lunettes noires, jean & baskets rouges.',
+    category: 'skin',
+    price: 180,
+    rarity: 'epic',
+    color: '#ef4444',
+    avatarId: 'mama_anime',
+  },
+  {
+    id: 'skin_mama_body',
+    name: 'MAMA Athlète',
+    description: 'Silhouette athlétique procédurale épurée, tenue bleu pétrole.',
+    category: 'skin',
+    price: 90,
+    rarity: 'rare',
+    color: '#2f636f',
+    avatarId: 'mama_body',
   },
   {
     id: 'skin_elf_male',
@@ -210,6 +231,25 @@ export const SHOP_CATALOG: readonly ShopItem[] = [
     emissive: '#f472b6',
     emissiveIntensity: 1.9,
     weaponShape: 'cyber_katana',
+    attachSlot: 'rightHand',
+  },
+  {
+    id: 'weapon_combat_knife',
+    name: 'Couteau Tactique',
+    description: 'Arme de survie légère pour le corps à corps sur Vesper.',
+    category: 'weapon',
+    price: 25,
+    rarity: 'common',
+    color: '#f97316',
+    emissive: '#f97316',
+    emissiveIntensity: 0.75,
+    weaponShape: 'combat_knife',
+    weaponStats: {
+      fireRateLabel: '2,4 / s',
+      speedLabel: 'Mêlée',
+      precisionLabel: 'Corps à corps',
+      bonusLabel: '40 dégâts (Vesper)',
+    },
     attachSlot: 'rightHand',
   },
   // Armes à distance optimisées pour le Stand de Tir

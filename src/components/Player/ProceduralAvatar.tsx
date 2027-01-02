@@ -51,9 +51,46 @@ interface ArchetypeStyle {
   hasPointedEars?: boolean
   hasHorns?: boolean
   hasTusks?: boolean
+  hasBeard?: boolean
+  hasGlasses?: boolean
+  bareUpperArms?: boolean
+  sneakerAccent?: boolean
 }
 
 const ARCHETYPES: Record<Exclude<AvatarId, 'mama_self'>, ArchetypeStyle> = {
+  mama_anime: {
+    scale: 1.01,
+    shoulderWidth: 0.225,
+    torsoWidth: 1.06,
+    hipWidth: 0.108,
+    skin: '#7c5c3e',
+    top: '#1f2124',
+    pants: '#16283a',
+    boots: '#18181b',
+    hair: '#171514',
+    eyes: '#1e1612',
+    accent: '#ef4444',
+    hairStyle: 'short',
+    hasBeard: true,
+    hasGlasses: true,
+    sneakerAccent: true,
+  },
+  mama_body: {
+    scale: 1.01,
+    shoulderWidth: 0.228,
+    torsoWidth: 1.08,
+    hipWidth: 0.106,
+    skin: '#7c5c3e',
+    top: '#243038',
+    pants: '#2f636f',
+    boots: '#1e293b',
+    hair: '#171514',
+    eyes: '#1e1612',
+    accent: '#38bdf8',
+    hairStyle: 'short',
+    hasBeard: true,
+    bareUpperArms: true,
+  },
   elf_male: {
     scale: 1.0,
     shoulderWidth: 0.215,
@@ -662,6 +699,40 @@ export function ProceduralAvatar({
                   <boxGeometry args={[0.042, 0.012, 0.014]} />
                 </mesh>
 
+                {/* Lunettes fines (MAMA Street / inspiré mamaanime.glb) */}
+                {style.hasGlasses && (
+                  <group position={[0, 0.015, 0.128]}>
+                    <mesh position={[-0.046, 0, 0]} material={mats.dark}>
+                      <boxGeometry args={[0.068, 0.04, 0.012]} />
+                    </mesh>
+                    <mesh position={[0.046, 0, 0]} material={mats.dark}>
+                      <boxGeometry args={[0.068, 0.04, 0.012]} />
+                    </mesh>
+                    <mesh position={[0, 0.008, 0]} material={mats.dark}>
+                      <boxGeometry args={[0.028, 0.01, 0.012]} />
+                    </mesh>
+                    <mesh position={[-0.046, 0, 0.007]} material={mats.metal}>
+                      <boxGeometry args={[0.056, 0.028, 0.004]} />
+                    </mesh>
+                    <mesh position={[0.046, 0, 0.007]} material={mats.metal}>
+                      <boxGeometry args={[0.056, 0.028, 0.004]} />
+                    </mesh>
+                    <mesh position={[-0.095, 0.004, -0.068]} material={mats.dark}>
+                      <boxGeometry args={[0.01, 0.01, 0.14]} />
+                    </mesh>
+                    <mesh position={[0.095, 0.004, -0.068]} material={mats.dark}>
+                      <boxGeometry args={[0.01, 0.01, 0.14]} />
+                    </mesh>
+                  </group>
+                )}
+
+                {/* Barbe courte sculptée (MAMA Street & Athlète) */}
+                {style.hasBeard && (
+                  <mesh position={[0, -0.072, 0.072]} scale={[0.92, 0.56, 0.72]} material={mats.hair}>
+                    <sphereGeometry args={[0.104, 12, 8, 0, Math.PI * 2, Math.PI * 0.45, Math.PI * 0.55]} />
+                  </mesh>
+                )}
+
                 {/* Défenses (Orcs) */}
                 {style.hasTusks && (
                   <>
@@ -744,10 +815,10 @@ export function ProceduralAvatar({
 
             {/* Bras gauche */}
             <group ref={armLRef} position={[shX, 0.39, 0]}>
-              <mesh geometry={geo.joint} material={mats.top} />
-              <mesh geometry={geo.upperArm} material={mats.top} position={[0, -0.14, 0]} />
+              <mesh geometry={geo.joint} material={style.bareUpperArms ? mats.skin : mats.top} />
+              <mesh geometry={geo.upperArm} material={style.bareUpperArms ? mats.skin : mats.top} position={[0, -0.14, 0]} />
               <group ref={foreArmLRef} position={[0, -0.28, 0]}>
-                <mesh geometry={geo.joint} material={mats.metal} scale={0.78} />
+                <mesh geometry={geo.joint} material={style.bareUpperArms ? mats.skin : mats.metal} scale={0.78} />
                 <mesh geometry={geo.lowerArm} material={mats.skin} position={[0, -0.13, 0]} />
                 <group ref={handLRef} position={[0, -0.26, 0]}>
                   <mesh geometry={geo.hand} material={mats.skin} position={[0, -0.035, 0]} />
@@ -757,10 +828,10 @@ export function ProceduralAvatar({
 
             {/* Bras droit */}
             <group ref={armRRef} position={[-shX, 0.39, 0]}>
-              <mesh geometry={geo.joint} material={mats.top} />
-              <mesh geometry={geo.upperArm} material={mats.top} position={[0, -0.14, 0]} />
+              <mesh geometry={geo.joint} material={style.bareUpperArms ? mats.skin : mats.top} />
+              <mesh geometry={geo.upperArm} material={style.bareUpperArms ? mats.skin : mats.top} position={[0, -0.14, 0]} />
               <group ref={foreArmRRef} position={[0, -0.28, 0]}>
-                <mesh geometry={geo.joint} material={mats.metal} scale={0.78} />
+                <mesh geometry={geo.joint} material={style.bareUpperArms ? mats.skin : mats.metal} scale={0.78} />
                 <mesh geometry={geo.lowerArm} material={mats.skin} position={[0, -0.13, 0]} />
                 <group ref={handRRef} position={[0, -0.26, 0]}>
                   <mesh geometry={geo.hand} material={mats.skin} position={[0, -0.035, 0]} />
@@ -780,7 +851,7 @@ export function ProceduralAvatar({
             <mesh geometry={geo.calf} material={mats.pants} />
             <group ref={footLRef} position={[0, -0.39, 0]}>
               <mesh geometry={geo.boot} material={mats.boots} position={[0, -0.028, 0.045]} />
-              <mesh geometry={geo.sole} material={mats.dark} position={[0, -0.075, 0.045]} />
+              <mesh geometry={geo.sole} material={style.sneakerAccent ? mats.accent : mats.dark} position={[0, -0.075, 0.045]} />
             </group>
           </group>
         </group>
@@ -793,7 +864,7 @@ export function ProceduralAvatar({
             <mesh geometry={geo.calf} material={mats.pants} />
             <group ref={footRRef} position={[0, -0.39, 0]}>
               <mesh geometry={geo.boot} material={mats.boots} position={[0, -0.028, 0.045]} />
-              <mesh geometry={geo.sole} material={mats.dark} position={[0, -0.075, 0.045]} />
+              <mesh geometry={geo.sole} material={style.sneakerAccent ? mats.accent : mats.dark} position={[0, -0.075, 0.045]} />
             </group>
           </group>
         </group>

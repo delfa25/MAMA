@@ -124,3 +124,17 @@ export function playCrossbowShot(isPrecision = false): void {
     playTone(ctx, 'sine', 190, 95, 0.02, 0.09, 0.05)
   }
 }
+
+export function playKnifeSlash(): void {
+  const ctx = getAudioContext()
+  if (!ctx) return
+  playTone(ctx, 'sawtooth', 820, 190, 0, 0.09, 0.055)
+  playTone(ctx, 'triangle', 360, 120, 0.01, 0.08, 0.04)
+}
+
+export function playCoinPickup(): void {
+  const ctx = getAudioContext()
+  if (!ctx) return
+  playTone(ctx, 'sine', 880, 1320, 0, 0.09, 0.075)
+  playTone(ctx, 'triangle', 1320, 1760, 0.06, 0.14, 0.06)
+}

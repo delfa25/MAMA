@@ -13,6 +13,11 @@ export class PlayerState extends Schema {
   outfitId = ''
   weaponId = ''
   accessoryId = ''
+  // État PvP (actif sur Vesper)
+  hp = 100
+  deaths = 0
+  kills = 0
+  alive = true
 }
 
 defineTypes(PlayerState, {
@@ -27,6 +32,10 @@ defineTypes(PlayerState, {
   outfitId: 'string',
   weaponId: 'string',
   accessoryId: 'string',
+  hp: 'uint8',
+  deaths: 'uint8',
+  kills: 'uint16',
+  alive: 'boolean',
 })
 
 export class DroppedItemState extends Schema {
@@ -47,12 +56,33 @@ defineTypes(DroppedItemState, {
   ts: 'float64',
 })
 
+// Pièces de Delix tombées au sol lors de la 3e mort d'un joueur sur Vesper
+export class DroppedCoinState extends Schema {
+  id = ''
+  amount = 0
+  x = 0
+  y = 0
+  z = 0
+  ts = 0
+}
+
+defineTypes(DroppedCoinState, {
+  id: 'string',
+  amount: 'uint32',
+  x: 'float32',
+  y: 'float32',
+  z: 'float32',
+  ts: 'float64',
+})
+
 export class MamaState extends Schema {
   players = new MapSchema<PlayerState>()
   droppedItems = new MapSchema<DroppedItemState>()
+  droppedCoins = new MapSchema<DroppedCoinState>()
 }
 
 defineTypes(MamaState, {
   players: { map: PlayerState },
   droppedItems: { map: DroppedItemState },
+  droppedCoins: { map: DroppedCoinState },
 })

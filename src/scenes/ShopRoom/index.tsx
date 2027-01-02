@@ -55,14 +55,16 @@ function buildDisplaySlots(): DisplaySlot[] {
 
   const slots: DisplaySlot[] = []
 
-  // Zone SKINS (galerie centrale avant) : 2 rangées de 3 socles espacés
+  // Zone SKINS (galerie centrale avant) : 2 rangées de 4 socles espacés
   const skinCoords: ReadonlyArray<{ pos: [number, number, number]; yaw: number }> = [
-    { pos: [-5.0, 0, 0.5], yaw: Math.PI * 0.58 },
-    { pos: [-5.0, 0, 4.6], yaw: Math.PI * 0.58 },
-    { pos: [-5.0, 0, 8.7], yaw: Math.PI * 0.58 },
-    { pos: [5.0, 0, 0.5], yaw: -Math.PI * 0.58 },
-    { pos: [5.0, 0, 4.6], yaw: -Math.PI * 0.58 },
-    { pos: [5.0, 0, 8.7], yaw: -Math.PI * 0.58 },
+    { pos: [-5.0, 0, -1.2], yaw: Math.PI * 0.58 },
+    { pos: [-5.0, 0, 2.5], yaw: Math.PI * 0.58 },
+    { pos: [-5.0, 0, 6.2], yaw: Math.PI * 0.58 },
+    { pos: [-5.0, 0, 9.9], yaw: Math.PI * 0.58 },
+    { pos: [5.0, 0, -1.2], yaw: -Math.PI * 0.58 },
+    { pos: [5.0, 0, 2.5], yaw: -Math.PI * 0.58 },
+    { pos: [5.0, 0, 6.2], yaw: -Math.PI * 0.58 },
+    { pos: [5.0, 0, 9.9], yaw: -Math.PI * 0.58 },
   ]
   skins.forEach((item, i) => {
     const cfg = skinCoords[i]
@@ -91,13 +93,14 @@ function buildDisplaySlots(): DisplaySlot[] {
     if (pos) slots.push({ item, position: pos, rotationY: -Math.PI * 0.5 })
   })
 
-  // Galerie ARMES (fond panoramique, bien reculée derrière les skins)
+  // Galerie ARMES (fond panoramique, 6 emplacements symétriques dont le couteau tactique)
   const weaponCoords: ReadonlyArray<[number, number, number]> = [
-    [-8.8, 0, 16.0],
-    [-4.4, 0, 16.6],
-    [0, 0, 16.9],
-    [4.4, 0, 16.6],
-    [8.8, 0, 16.0],
+    [-10.2, 0, 15.8],
+    [-6.1, 0, 16.5],
+    [-2.05, 0, 16.9],
+    [2.05, 0, 16.9],
+    [6.1, 0, 16.5],
+    [10.2, 0, 15.8],
   ]
   weapons.forEach((item, i) => {
     const pos = weaponCoords[i]
@@ -638,7 +641,7 @@ export function ShopRoom({
       <CategorySign title="ACCESSOIRES" color="#c084fc" position={[13.8, 3.75, 5.4]} rotationY={-Math.PI * 0.5} />
       <CategorySign title="ARMES" color="#f472b6" position={[0, 3.85, 18.8]} rotationY={Math.PI} />
 
-      {/* 15 présentoirs interactifs */}
+      {/* Présentoirs interactifs */}
       {DISPLAY_SLOTS.map((slot) => {
         const id = slot.item.id
         const owned = economy.ownedIds.includes(id)

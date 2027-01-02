@@ -11,6 +11,7 @@ export interface CameraRigProps {
   snapRequestedRef: RefObject<boolean>
   isRunningRef: RefObject<boolean>
   roomBounds?: RoomBounds
+  getGroundY?: (x: number, z: number) => number
   mode?: CameraMode
   smoothness?: number
   followYawSpeed?: number
@@ -74,6 +75,7 @@ export function CameraRig({
   snapRequestedRef,
   isRunningRef,
   roomBounds,
+  getGroundY,
   mode = 'tps',
   smoothness = 6,
   followYawSpeed = DEFAULT_FOLLOW_YAW_SPEED,
@@ -224,16 +226,15 @@ export function CameraRig({
       const cosP = Math.cos(pitch)
       const sinP = Math.sin(pitch)
       const horizDist = Math.max(1.8, dynamicDistance * cosP)
+      const camX = target.position.x - forwardX * horizDist
+      const camZ = target.position.z - forwardZ * horizDist
+      const floorY = (getGroundY ? getGroundY(camX, camZ) : 0) + MIN_CAMERA_Y
       const rawCamY = target.position.y + TPS_LOOK_HEIGHT + dynamicDistance * sinP
-      const camY = Math.max(MIN_CAMERA_Y, rawCamY)
+      const camY = Math.max(floorY, rawCamY)
       // Quand le joueur regarde fortement vers le haut, relève la cible pour garder une inclinaison naturelle
-      const extraLookUp = rawCamY < MIN_CAMERA_Y ? (MIN_CAMERA_Y - rawCamY) * LOOK_UP_GAIN : 0
+      const extraLookUp = rawCamY < floorY ? (floorY - rawCamY) * LOOK_UP_GAIN : 0
 
-      desiredPosition.set(
-        target.position.x - forwardX * horizDist,
-        camY,
-        target.position.z - forwardZ * horizDist,
-      )
+      desiredPosition.set(camX, camY, camZ)
       desiredLookAt.set(
         target.position.x,
         target.position.y + TPS_LOOK_HEIGHT + extraLookUp,
@@ -263,7 +264,9 @@ export function CameraRig({
       state.camera.position.lerp(desiredPosition, alpha)
       currentLookAt.lerp(desiredLookAt, alpha)
     }
-    state.camera.position.y = Math.max(MIN_CAMERA_Y, state.camera.position.y)
+    const camFloorY =
+      (getGroundY ? getGroundY(state.camera.position.x, state.camera.position.z) : 0) + MIN_CAMERA_Y
+    state.camera.position.y = Math.max(camFloorY, state.camera.position.y)
     if (roomBounds) {
       state.camera.position.x = clamp(state.camera.position.x, roomBounds.minX, roomBounds.maxX)
       state.camera.position.z = clamp(state.camera.position.z, roomBounds.minZ, roomBounds.maxZ)

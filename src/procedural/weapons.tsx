@@ -2,6 +2,47 @@ import { useMemo } from 'react'
 import { DoubleSide } from 'three'
 import { getProceduralTextureSet } from './textures'
 
+// Couteau tactique de survie 100 % procédural (arme de base Vesper / corps à corps)
+export function ProceduralKnifeMesh({
+  accentColor = '#f97316',
+  scale = 1,
+}: {
+  accentColor?: string
+  scale?: number
+}) {
+  const metalTex = useMemo(() => getProceduralTextureSet('brushedMetal'), [])
+  return (
+    <group name="weapon-knife-standard" position={[0, 0.04 * scale, 0.02 * scale]} scale={scale}>
+      {/* Manche */}
+      <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, 0, -0.02]}>
+        <cylinderGeometry args={[0.022, 0.025, 0.16, 8]} />
+        <meshStandardMaterial color="#1f2937" roughness={0.82} metalness={0.18} />
+      </mesh>
+      {/* Garde */}
+      <mesh position={[0, 0, 0.068]}>
+        <boxGeometry args={[0.095, 0.026, 0.022]} />
+        <meshStandardMaterial color="#475569" metalness={0.85} roughness={0.28} />
+      </mesh>
+      {/* Lame acier brossé */}
+      <mesh position={[0, 0.004, 0.21]}>
+        <boxGeometry args={[0.014, 0.042, 0.26]} />
+        <meshStandardMaterial
+          color="#cbd5e1"
+          map={metalTex.map}
+          roughnessMap={metalTex.roughnessMap}
+          roughness={1}
+          metalness={0.92}
+        />
+      </mesh>
+      {/* Pointe biseautée */}
+      <mesh position={[0, 0.004, 0.365]} rotation={[Math.PI / 2, 0, 0]}>
+        <coneGeometry args={[0.021, 0.075, 4]} />
+        <meshStandardMaterial color={accentColor} emissive={accentColor} emissiveIntensity={0.6} metalness={0.88} roughness={0.22} />
+      </mesh>
+    </group>
+  )
+}
+
 // Pistolet 100 % procédural (crosse, pontet, culasse, canon, mire, rail tactique optionnel)
 export function ProceduralPistolMesh({
   isTactical = false,

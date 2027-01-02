@@ -1,5 +1,7 @@
 export type AvatarId =
   | 'mama_self'
+  | 'mama_anime'
+  | 'mama_body'
   | 'elf_male'
   | 'elf_female'
   | 'orc_male'
@@ -17,6 +19,8 @@ export const DEFAULT_AVATAR_ID: AvatarId = 'elf_male'
 
 export const AVATAR_CATALOG: readonly AvatarDefinition[] = [
   { id: 'mama_self', label: 'MAMA (Moi)', labelHeight: 2.08 },
+  { id: 'mama_anime', label: 'MAMA Street', labelHeight: 2.08 },
+  { id: 'mama_body', label: 'MAMA Athlète', labelHeight: 2.08 },
   { id: 'elf_male', label: 'Elfe H', labelHeight: 2.15 },
   { id: 'elf_female', label: 'Elfe F', labelHeight: 2.08 },
   { id: 'orc_male', label: 'Orc H', labelHeight: 2.12 },

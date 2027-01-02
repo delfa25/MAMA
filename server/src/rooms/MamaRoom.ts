@@ -1,5 +1,5 @@
 import { Room, type Client } from '@colyseus/core'
-import { DroppedItemState, MamaState, PlayerState } from '../schema/MamaState.js'
+import { DroppedCoinState, DroppedItemState, MamaState, PlayerState } from '../schema/MamaState.js'
 import { loadLeaderboards, saveBestScore, type AccountProfile } from '../persistence/database.js'
 import {
   persistAccountAppearance,
@@ -58,6 +58,19 @@ interface PickupItemPayload {
   id?: unknown
 }
 
+interface PickupCoinPayload {
+  id?: unknown
+}
+
+interface WalletSyncPayload {
+  delix?: unknown
+}
+
+interface PvpAttackPayload {
+  targetSessionId?: unknown
+  weaponId?: unknown
+}
+
 interface TradeTargetPayload {
   targetSessionId?: unknown
 }
@@ -107,18 +120,44 @@ interface LeaderboardState {
   tir: LeaderboardEntry[]
 }
 
-const WORLD_BOUNDS = 80
+const WORLD_BOUNDS = 120
 const LEADERBOARD_LIMIT = 5
 const SCORE_COOLDOWN_MS = 2500
 const CHAT_MAX_LENGTH = 140
 const CHAT_HISTORY_LIMIT = 20
 const CHAT_COOLDOWN_MS = 600
 const MAX_DROPPED_ITEMS = 30
+const MAX_DROPPED_COINS = 48
 const MAX_TRADE_ITEMS = 12
 const MAX_TRADE_DELIX = 100000
+const VESPER_WIPE_DELIX = 50
+const PVP_SHIELD_MS = 3000
+const VESPER_MAX_DEATHS = 3
+
+const VESPER_RESPAWN_POINTS: ReadonlyArray<readonly [number, number]> = [
+  [-68, -64],
+  [68, -62],
+  [-82, 8],
+  [82, 10],
+  [-64, 72],
+  [66, 70],
+  [0, 84],
+  [-18, -38],
+]
+
+const PVP_WEAPON_STATS: Record<string, { damage: number; range: number; cooldownMs: number }> = {
+  pistol_standard: { damage: 22, range: 64, cooldownMs: 260 },
+  crossbow_standard: { damage: 36, range: 76, cooldownMs: 490 },
+  weapon_tactical_pistol: { damage: 30, range: 74, cooldownMs: 180 },
+  weapon_precision_crossbow: { damage: 52, range: 98, cooldownMs: 360 },
+  knife_standard: { damage: 40, range: 4.5, cooldownMs: 340 },
+  weapon_combat_knife: { damage: 48, range: 4.8, cooldownMs: 260 },
+}
 
 const ALLOWED_AVATARS = new Set([
   'mama_self',
+  'mama_anime',
+  'mama_body',
   'elf_male',
   'elf_female',
   'orc_male',
@@ -133,14 +172,18 @@ const ALLOWED_WEAPONS = new Set([
   'weapon_cyber_katana',
   'weapon_tactical_pistol',
   'weapon_precision_crossbow',
+  'weapon_combat_knife',
   'pistol_standard',
   'crossbow_standard',
+  'knife_standard',
 ])
 const ALLOWED_ACCESSORIES = new Set(['acc_cyber_visor', 'acc_golden_crown', 'acc_holo_wings'])
 const ALLOWED_ANIMS = new Set(['idle', 'walk', 'run', 'sit', 'wave', 'dance', 'cheer'])
 
 // Articles échangeables / déposables (skin_elf_male et armes standards gratuites exclus)
 const TRANSFERABLE_ITEMS = new Set([
+  'skin_mama_anime',
+  'skin_mama_body',
   'skin_elf_female',
   'skin_puglin',
   'skin_orc_male',
@@ -154,6 +197,7 @@ const TRANSFERABLE_ITEMS = new Set([
   'weapon_cyber_katana',
   'weapon_tactical_pistol',
   'weapon_precision_crossbow',
+  'weapon_combat_knife',
   'acc_cyber_visor',
   'acc_golden_crown',
   'acc_holo_wings',
@@ -287,6 +331,7 @@ function clampFinite(value: unknown, min: number, max: number, fallback: number)
 }
 
 let nextDropSeq = 1
+let nextCoinSeq = 1
 let nextTradeSeq = 1
 
 export class MamaRoom extends Room<MamaState> {
@@ -294,6 +339,9 @@ export class MamaRoom extends Room<MamaState> {
   private chatHistory: ChatMessage[] = []
   private lastChatAt = new Map<string, number>()
   private lastScoreAt = new Map<string, number>()
+  private lastAttackAt = new Map<string, number>()
+  private spawnShieldUntil = new Map<string, number>()
+  private sessionDelix = new Map<string, number>()
   private trades = new Map<string, TradeSession>()
   private playerTrade = new Map<string, string>()
   private sessionAccounts = new Map<string, string>()
@@ -500,6 +548,168 @@ export class MamaRoom extends Room<MamaState> {
       client.send('pickup_accepted', { id: pickedId, itemId: pickedItemId })
     })
 
+    // Synchronisation privée du solde local (pour que les gains mini-jeux comptent en butin Vesper)
+    this.onMessage('wallet_sync', (client: Client, payload: WalletSyncPayload) => {
+      if (!payload || typeof payload !== 'object') return
+      if (typeof payload.delix !== 'number' || !Number.isFinite(payload.delix)) return
+      const clean = Math.max(0, Math.min(1_000_000, Math.floor(payload.delix)))
+      this.sessionDelix.set(client.sessionId, clean)
+    })
+
+    // Combat PvP strictement actif sur la planète de guerre Vesper
+    this.onMessage('pvp_attack', (client: Client, payload: PvpAttackPayload) => {
+      if (this.roomName !== 'vesper') return
+      if (!payload || typeof payload !== 'object') return
+      if (typeof payload.targetSessionId !== 'string' || typeof payload.weaponId !== 'string') return
+
+      const attacker = this.state.players.get(client.sessionId)
+      const victim = this.state.players.get(payload.targetSessionId)
+      if (!attacker || !victim || payload.targetSessionId === client.sessionId) return
+      if (!attacker.alive || !victim.alive) return
+
+      const weapon = PVP_WEAPON_STATS[payload.weaponId]
+      if (!weapon) return
+
+      const now = Date.now()
+      const lastAtk = this.lastAttackAt.get(client.sessionId) ?? 0
+      if (now - lastAtk < weapon.cooldownMs) return
+      this.lastAttackAt.set(client.sessionId, now)
+
+      // Bouclier de réapparition de 3 secondes
+      const shieldEnd = this.spawnShieldUntil.get(payload.targetSessionId) ?? 0
+      if (now < shieldEnd) return
+
+      const dx = victim.x - attacker.x
+      const dz = victim.z - attacker.z
+      const maxRange = weapon.range + 2.5
+      if (dx * dx + dz * dz > maxRange * maxRange) return
+
+      const nextHp = Math.max(0, victim.hp - weapon.damage)
+      victim.hp = nextHp
+
+      const victimClient = this.findClientBySession(payload.targetSessionId)
+
+      if (nextHp > 0) {
+        victimClient?.send('pvp_damaged', {
+          hp: nextHp,
+          damage: weapon.damage,
+          attackerNickname: attacker.nickname,
+        })
+        return
+      }
+
+      // Élimination !
+      attacker.kills += 1
+      victim.deaths += 1
+      victim.alive = false
+
+      if (victim.deaths < VESPER_MAX_DEATHS) {
+        const respawn =
+          VESPER_RESPAWN_POINTS[Math.floor(Math.random() * VESPER_RESPAWN_POINTS.length)]
+        victim.hp = 100
+        victim.x = respawn[0]
+        victim.z = respawn[1]
+        victim.alive = true
+        this.spawnShieldUntil.set(payload.targetSessionId, now + PVP_SHIELD_MS)
+
+        this.broadcast('pvp_kill', {
+          killerId: client.sessionId,
+          killerNickname: attacker.nickname,
+          victimId: payload.targetSessionId,
+          victimNickname: victim.nickname,
+          victimDeaths: victim.deaths,
+          eliminated: false,
+          weaponId: payload.weaponId,
+        })
+        victimClient?.send('pvp_respawn', {
+          x: respawn[0],
+          z: respawn[1],
+          deaths: victim.deaths,
+          killerNickname: attacker.nickname,
+        })
+        return
+      }
+
+      // 3e mort : le corps se décompose en pièces de Delix ramassables par les autres joueurs,
+      // et la victime perd tout sauf de quoi acheter l'arme la plus basique (50 DLX).
+      const dropX = victim.x
+      const dropZ = victim.z
+      const victimBalance = Math.max(0, this.sessionDelix.get(payload.targetSessionId) ?? 0)
+      const totalBounty = victimBalance > 0 ? victimBalance : 30
+      const coinCount = victimBalance > 0 ? Math.min(8, Math.max(5, Math.ceil(victimBalance / 35))) : 3
+      const baseAmount = Math.floor(totalBounty / coinCount)
+      const remainder = totalBounty - baseAmount * coinCount
+
+      // Évite de dépasser la limite de pièces au sol
+      while (this.state.droppedCoins.size + coinCount > MAX_DROPPED_COINS) {
+        const oldestKey = this.state.droppedCoins.keys().next().value
+        if (typeof oldestKey !== 'string') break
+        this.state.droppedCoins.delete(oldestKey)
+      }
+
+      for (let i = 0; i < coinCount; i++) {
+        const coin = new DroppedCoinState()
+        const angle = (i / coinCount) * Math.PI * 2 + Math.random() * 0.45
+        const spread = 0.8 + Math.random() * 2.1
+        coin.id = `c_${Date.now().toString(36)}_${nextCoinSeq++}`
+        coin.amount = Math.max(1, baseAmount + (i < remainder ? 1 : 0))
+        coin.x = clampFinite(dropX + Math.cos(angle) * spread, -WORLD_BOUNDS + 4, WORLD_BOUNDS - 4, dropX)
+        coin.y = 1.6 + Math.random() * 0.6
+        coin.z = clampFinite(dropZ + Math.sin(angle) * spread, -WORLD_BOUNDS + 4, WORLD_BOUNDS - 4, dropZ)
+        coin.ts = now
+        this.state.droppedCoins.set(coin.id, coin)
+      }
+
+      // Réinitialisation complète côté serveur (seuls les Delix sont tombés au sol)
+      this.sessionDelix.set(payload.targetSessionId, VESPER_WIPE_DELIX)
+      victim.hp = 100
+      victim.deaths = 0
+      victim.kills = 0
+      victim.alive = true
+
+      this.broadcast('pvp_kill', {
+        killerId: client.sessionId,
+        killerNickname: attacker.nickname,
+        victimId: payload.targetSessionId,
+        victimNickname: victim.nickname,
+        victimDeaths: VESPER_MAX_DEATHS,
+        eliminated: true,
+        weaponId: payload.weaponId,
+      })
+      this.broadcast('pvp_eliminated', {
+        sessionId: payload.targetSessionId,
+        nickname: victim.nickname,
+        killerNickname: attacker.nickname,
+        x: dropX,
+        z: dropZ,
+        coinCount,
+        totalBounty,
+      })
+      victimClient?.send('pvp_wipe', {
+        newDelix: VESPER_WIPE_DELIX,
+        killerNickname: attacker.nickname,
+      })
+      victimClient?.send('wallet_update', { delix: VESPER_WIPE_DELIX })
+    })
+
+    // Ramassage atomique d'une pièce de Delix sur Vesper (anti-duplication)
+    this.onMessage('pickup_coin', (client: Client, payload: PickupCoinPayload) => {
+      if (this.roomName !== 'vesper') return
+      if (!payload || typeof payload !== 'object' || typeof payload.id !== 'string') return
+
+      const coin = this.state.droppedCoins.get(payload.id)
+      if (!coin) return
+      const amount = coin.amount
+      this.state.droppedCoins.delete(payload.id)
+
+      const currentBalance = Math.max(0, this.sessionDelix.get(client.sessionId) ?? 0)
+      const nextBalance = currentBalance + amount
+      this.sessionDelix.set(client.sessionId, nextBalance)
+
+      client.send('wallet_update', { delix: nextBalance })
+      client.send('coin_picked', { id: payload.id, amount })
+    })
+
     // Échanges P2P strictement privés (client.send ciblé uniquement entre les 2 joueurs)
     this.onMessage('trade_request', (client: Client, payload: TradeTargetPayload) => {
       if (!payload || typeof payload !== 'object' || typeof payload.targetSessionId !== 'string') {
@@ -674,6 +884,15 @@ export class MamaRoom extends Room<MamaState> {
       player.rotY = options.rotY
     }
     player.anim = sanitizeAnim(options.anim)
+    player.hp = 100
+    player.deaths = 0
+    player.kills = 0
+    player.alive = true
+
+    this.sessionDelix.set(client.sessionId, Math.max(0, Math.floor(account.delix)))
+    if (this.roomName === 'vesper') {
+      this.spawnShieldUntil.set(client.sessionId, Date.now() + PVP_SHIELD_MS)
+    }
 
     this.state.players.set(client.sessionId, player)
     // Envoi ponctuel du Top 5, historique chat et solde Delix STRICTEMENT PRIVÉ
@@ -695,6 +914,9 @@ export class MamaRoom extends Room<MamaState> {
     this.state.players.delete(client.sessionId)
     this.lastChatAt.delete(client.sessionId)
     this.lastScoreAt.delete(client.sessionId)
+    this.lastAttackAt.delete(client.sessionId)
+    this.spawnShieldUntil.delete(client.sessionId)
+    this.sessionDelix.delete(client.sessionId)
     const activeTradeId = this.playerTrade.get(client.sessionId)
     if (activeTradeId) {
       this.cancelTrade(activeTradeId, 'disconnected')

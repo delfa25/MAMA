@@ -1,7 +1,11 @@
 import { createPortal } from '@react-three/fiber'
 import { DoubleSide, type Object3D } from 'three'
 import type { AccessoryShape, WeaponShape } from '../../data/shopCatalog'
-import { ProceduralCrossbowMesh, ProceduralPistolMesh } from '../../procedural/weapons'
+import {
+  ProceduralCrossbowMesh,
+  ProceduralKnifeMesh,
+  ProceduralPistolMesh,
+} from '../../procedural/weapons'
 import type { RangedWeaponId } from '../../procedural/weaponStats'
 
 // Armes low-poly procédurales (réutilisées sur l'avatar et les présentoirs de la Boutique)
@@ -24,6 +28,10 @@ export function WeaponMesh({
 
   if (shape === 'precision_crossbow') {
     return <ProceduralCrossbowMesh isPrecision accentColor={emissive || color} scale={scale} />
+  }
+
+  if (shape === 'combat_knife') {
+    return <ProceduralKnifeMesh accentColor={emissive || color} scale={scale} />
   }
 
   if (shape === 'neon_sword') {
@@ -276,6 +284,12 @@ export function AvatarAttachments({
   const accBone = accessoryShape === 'holo_wings' ? backBone : headBone
 
   const renderRangeWeapon = (id: RangedWeaponId) => {
+    if (id === 'knife_standard') {
+      return <ProceduralKnifeMesh accentColor="#f97316" scale={attachScale * 1.1} />
+    }
+    if (id === 'weapon_combat_knife') {
+      return <ProceduralKnifeMesh accentColor="#fb923c" scale={attachScale * 1.22} />
+    }
     if (id === 'pistol_standard') {
       return <ProceduralPistolMesh isTactical={false} accentColor="#38bdf8" scale={attachScale * 1.08} />
     }
