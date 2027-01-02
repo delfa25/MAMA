@@ -6,6 +6,8 @@ import { EarthLandscape } from '../scenes/Earth/EarthLandscape'
 import {
   EARTH_COLLECTE_ORIGIN,
   EARTH_RETURN_PORTAL,
+  EARTH_SIGN_POS,
+  EARTH_SIGN_ROT_Y,
   EARTH_TIR_ORIGIN,
 } from '../scenes/Earth/earthLayout'
 import { MiniGame1 } from '../games/MiniGame1'
@@ -14,7 +16,7 @@ import { MiniGame2 } from '../games/MiniGame2'
 import type { MiniGame2HudState } from '../games/MiniGame2/constants'
 import type { RangedWeaponStats } from '../procedural/weaponStats'
 import { PlanetLandscape } from './PlanetLandscape'
-import { ALIEN_RETURN_PORTAL } from './planetLayout'
+import { ALIEN_RETURN_PORTAL, ALIEN_SIGN_POS, ALIEN_SIGN_ROT_Y } from './planetLayout'
 import type { PlanetDefinition } from './planets'
 
 interface PlanetRegionProps {
@@ -52,13 +54,15 @@ export function PlanetRegion({
 }: PlanetRegionProps) {
   const isEarth = planet.id === 'terre'
   const returnPortal = isEarth ? EARTH_RETURN_PORTAL : ALIEN_RETURN_PORTAL
+  const signPos = isEarth ? EARTH_SIGN_POS : ALIEN_SIGN_POS
+  const signRotY = isEarth ? EARTH_SIGN_ROT_Y : ALIEN_SIGN_ROT_Y
 
   return (
     <group name={`region-${planet.id}`}>
       {planet.id === 'terre' ? <EarthLandscape /> : <PlanetLandscape variant={planet.id} />}
 
-      {/* Panneau de bienvenue / orientation discret */}
-      <group position={[0, 0, isEarth ? -12 : -13]} rotation={[0, Math.PI, 0]}>
+      {/* Pancarte de bienvenue placée de côté (non traversable, axe d'arrivée dégagé) */}
+      <group position={signPos} rotation={[0, signRotY, 0]} name={`${planet.id}-welcome-sign`}>
         <mesh position={[-2.2, 0.9, 0]}>
           <cylinderGeometry args={[0.07, 0.09, 1.8, 8]} />
           <meshStandardMaterial color="#5c4330" />

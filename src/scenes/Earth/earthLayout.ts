@@ -7,6 +7,24 @@ export const EARTH_CAMERA_BOUNDS: RoomBounds = { minX: -47, maxX: 47, minZ: -27,
 export const EARTH_RETURN_PORTAL: [number, number, number] = [0, 0, -22]
 export const EARTH_SPAWN_POS: [number, number, number] = [0, 0, -18]
 
+// Pancarte d'accueil placée de côté (hors de l'axe du portail et de la caméra)
+export const EARTH_SIGN_POS: [number, number, number] = [-6.8, 0, -14.2]
+export const EARTH_SIGN_ROT_Y = Math.PI - 0.42
+
+function rotatedBoxAABB(
+  cx: number,
+  cz: number,
+  halfW: number,
+  halfD: number,
+  rotationY: number,
+): AABBCollider {
+  const ac = Math.abs(Math.cos(rotationY))
+  const as = Math.abs(Math.sin(rotationY))
+  const rx = halfW * ac + halfD * as
+  const rz = halfW * as + halfD * ac
+  return { minX: cx - rx, maxX: cx + rx, minZ: cz - rz, maxZ: cz + rz }
+}
+
 // Positions bien distantes (48 m entre Collecte et Stand de Tir) à l'air libre
 export const EARTH_COLLECTE_ORIGIN: [number, number, number] = [-24, 0, 4]
 export const EARTH_TIR_ORIGIN: [number, number, number] = [24, 0, 4]
@@ -103,6 +121,11 @@ export const EARTH_COLLIDERS: readonly AABBCollider[] = [
     minZ: z - 0.28 * scale,
     maxZ: z + 0.28 * scale,
   })),
+  // Pancarte d'accueil Terre (non traversable)
+  rotatedBoxAABB(EARTH_SIGN_POS[0], EARTH_SIGN_POS[2], 2.35, 0.22, EARTH_SIGN_ROT_Y),
+  // Pancartes latérales Collecte d'Orbes et Stand de Tir (non traversables)
+  rotatedBoxAABB(EARTH_COLLECTE_ORIGIN[0] - 7.6, EARTH_COLLECTE_ORIGIN[2] + 0.2, 2.2, 0.22, Math.PI - 0.32),
+  rotatedBoxAABB(EARTH_TIR_ORIGIN[0] + 7.6, EARTH_TIR_ORIGIN[2] + 0.2, 2.2, 0.22, Math.PI + 0.32),
   // Étang naturel au Sud (centre 0, 46)
   { minX: -4.8, maxX: 4.8, minZ: 42.2, maxZ: 49.8 },
   { minX: -3.5, maxX: 3.5, minZ: 41.2, maxZ: 50.8 },
