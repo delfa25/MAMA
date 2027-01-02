@@ -14,6 +14,7 @@ Les tables sont créées et migrées au démarrage si elles sont absentes.
 | `wallet_ledger` | Mouvements de Delix (`welcome_bonus`, `shop_buy`, etc.) |
 | `scores` | Historique des améliorations de score enregistrées |
 | `leaderboard_entries` | Meilleur score par jeu et pseudo |
+| `player_best_scores` | Records personnels par compte et activité |
 
 ## Endpoints HTTP d’authentification
 
@@ -28,11 +29,13 @@ Un **compte MAMA est obligatoire** pour entrer dans l’univers et rejoindre une
 - `onAuth` vérifie obligatoirement le jeton `authToken` avant d’autoriser la connexion (`AUTH_REQUIRED` sinon),
 - le verrouillage anti-double session déconnecte proprement un ancien onglet du même compte,
 - le solde `Delix` est envoyé uniquement au socket privé du joueur (`wallet_update`),
-- le pseudo et l’apparence équipée sont sauvegardés automatiquement.
+- les achats, récompenses, pièces Vesper, échanges et transferts d’objets sont validés côté serveur et sauvegardés automatiquement,
+- le pseudo, l’apparence équipée et les records personnels sont sauvegardés automatiquement,
+- le Sac propose aussi **Sauvegarder** pour forcer une sauvegarde du profil; la position/scène du joueur n’est pas sauvegardée.
 
 ## État de l’intégration économique
 
-Les classements, l’authentification e-mail et les récompenses Delix des mini-jeux sont branchés sur PostgreSQL lorsqu’il est configuré. Sans `DATABASE_URL`, les comptes et les soldes restent en mémoire sur le serveur et ne survivent pas à son redémarrage. Les achats en boutique et les échanges P2P utilisent encore le cache client.
+Les classements, l’authentification e-mail, les achats, les échanges et les mouvements de Delix utilisent PostgreSQL lorsqu’il est configuré. Sans `DATABASE_URL`, les comptes et les soldes restent en mémoire sur le serveur et ne survivent pas à son redémarrage; le client conserve aussi son cache local pour le mode solo.
 
 ## Render
 

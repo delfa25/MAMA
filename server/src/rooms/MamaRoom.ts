@@ -1,12 +1,23 @@
 import { Room, type Client } from '@colyseus/core'
 import { DroppedCoinState, DroppedItemState, MamaState, PlayerState } from '../schema/MamaState.js'
-import { loadLeaderboards, saveBestScore, type AccountProfile } from '../persistence/database.js'
 import {
+  loadLeaderboards,
+  saveBestScore,
+  type AccountProfile,
+  type ScoreGame,
+} from '../persistence/database.js'
+import {
+  addAccountItem,
   grantAccountDelix,
+  loadAccountSnapshot,
+  persistAccountBestScore,
   persistAccountAppearance,
   persistAccountNickname,
+  purchaseAccountItem,
+  removeAccountItem,
   resetAccountAfterVesperWipe,
   resolveSessionFromToken,
+  settleAccountTrade,
 } from '../auth/emailAuth.js'
 
 interface JoinOptions {
@@ -65,12 +76,12 @@ interface PickupCoinPayload {
   id?: unknown
 }
 
-interface WalletSyncPayload {
-  delix?: unknown
-}
-
 interface WalletRewardPayload {
   amount?: unknown
+}
+
+interface ShopBuyPayload {
+  itemId?: unknown
 }
 
 interface PvpAttackPayload {
@@ -194,6 +205,29 @@ const ALLOWED_WEAPONS = new Set([
   'knife_standard',
 ])
 const ALLOWED_ACCESSORIES = new Set(['acc_cyber_visor', 'acc_golden_crown', 'acc_holo_wings'])
+const SHOP_ITEM_PRICES: Readonly<Record<string, number>> = {
+  skin_mama_self: 0,
+  skin_mama_anime: 180,
+  skin_mama_body: 90,
+  skin_elf_male: 0,
+  skin_elf_female: 80,
+  skin_puglin: 120,
+  skin_orc_male: 150,
+  skin_orc_female: 150,
+  skin_imp: 260,
+  outfit_cyan_pulse: 60,
+  outfit_solar_gold: 110,
+  outfit_void_violet: 180,
+  weapon_neon_sword: 75,
+  weapon_energy_staff: 140,
+  weapon_cyber_katana: 220,
+  weapon_combat_knife: 25,
+  weapon_tactical_pistol: 130,
+  weapon_precision_crossbow: 210,
+  acc_cyber_visor: 50,
+  acc_golden_crown: 160,
+  acc_holo_wings: 240,
+}
 const ALLOWED_ANIMS = new Set([
   'idle',
   'walk',
@@ -389,6 +423,31 @@ let nextDropSeq = 1
 let nextCoinSeq = 1
 let nextTradeSeq = 1
 
+function isValidScore(game: ScoreGame, value: number): boolean {
+  const minAllowed = game === 'collecte' ? 0.8 : 1
+  const maxAllowed = game === 'collecte' ? 35 : 8500
+  return Number.isFinite(value) && value >= minAllowed && value <= maxAllowed
+}
+
+async function sendAccountSnapshot(client: Client, accountId: string): Promise<void> {
+  try {
+    const profile = await loadAccountSnapshot(accountId)
+    if (profile) client.send('account_profile', profile)
+  } catch (error) {
+    console.error('[persistence] Chargement du compte impossible', error)
+  }
+}
+
+function clearPlayerEquippedItem(player: PlayerState | undefined, itemId: string): void {
+  if (!player) return
+  if (itemId.startsWith('skin_') && player.avatarId === itemId.slice('skin_'.length)) {
+    player.avatarId = 'elf_male'
+  }
+  if (player.outfitId === itemId) player.outfitId = ''
+  if (player.weaponId === itemId) player.weaponId = ''
+  if (player.accessoryId === itemId) player.accessoryId = ''
+}
+
 export class MamaRoom extends Room<MamaState> {
   maxClients = 32
   private chatHistory: ChatMessage[] = []
@@ -403,10 +462,12 @@ export class MamaRoom extends Room<MamaState> {
   private guardStartedAt = new Map<string, number>()
   private guardYaw = new Map<string, number>()
   private spawnShieldUntil = new Map<string, number>()
-  private sessionDelix = new Map<string, number>()
   private trades = new Map<string, TradeSession>()
   private playerTrade = new Map<string, string>()
   private sessionAccounts = new Map<string, string>()
+  private pendingInventoryOps = new Set<string>()
+  private pendingCoins = new Set<string>()
+  private pendingDropCount = 0
 
   private findClientBySession(sessionId: string): Client | undefined {
     return this.clients.find((c) => c.sessionId === sessionId)
@@ -490,43 +551,53 @@ export class MamaRoom extends Room<MamaState> {
       }
     })
 
-    this.onMessage('profile', (client: Client, payload: ProfilePayload) => {
+    this.onMessage('profile', async (client: Client, payload: ProfilePayload) => {
       const player = this.state.players.get(client.sessionId)
       if (!player || !payload || typeof payload !== 'object') return
 
+      const accountId = this.sessionAccounts.get(client.sessionId)
+      if (accountId) {
+        const nextAvatarId = payload.avatarId === undefined
+          ? player.avatarId
+          : sanitizeAvatarId(payload.avatarId)
+        const nextEquipment = {
+          outfitId: payload.outfitId === undefined
+            ? player.outfitId
+            : sanitizeAllowed(payload.outfitId, ALLOWED_OUTFITS),
+          weaponId: payload.weaponId === undefined
+            ? player.weaponId
+            : sanitizeAllowed(payload.weaponId, ALLOWED_WEAPONS),
+          accessoryId: payload.accessoryId === undefined
+            ? player.accessoryId
+            : sanitizeAllowed(payload.accessoryId, ALLOWED_ACCESSORIES),
+        }
+        try {
+          await persistAccountAppearance(accountId, nextAvatarId, nextEquipment)
+          if (payload.nickname !== undefined) {
+            await persistAccountNickname(accountId, sanitizeNickname(payload.nickname, player.nickname))
+          }
+        } catch (error) {
+          console.error('[auth] Sauvegarde du profil impossible', error)
+          client.send('profile_update_failed')
+          await sendAccountSnapshot(client, accountId)
+          return
+        }
+        player.avatarId = nextAvatarId
+        player.outfitId = nextEquipment.outfitId
+        player.weaponId = nextEquipment.weaponId
+        player.accessoryId = nextEquipment.accessoryId
+      }
       if (payload.nickname !== undefined) {
         player.nickname = sanitizeNickname(payload.nickname, player.nickname)
       }
       if (payload.color !== undefined) {
         player.color = sanitizeColor(payload.color, player.color)
       }
-      if (payload.avatarId !== undefined) {
-        player.avatarId = sanitizeAvatarId(payload.avatarId)
-      }
-      if (payload.outfitId !== undefined) {
-        player.outfitId = sanitizeAllowed(payload.outfitId, ALLOWED_OUTFITS)
-      }
-      if (payload.weaponId !== undefined) {
-        player.weaponId = sanitizeAllowed(payload.weaponId, ALLOWED_WEAPONS)
-      }
-      if (payload.accessoryId !== undefined) {
-        player.accessoryId = sanitizeAllowed(payload.accessoryId, ALLOWED_ACCESSORIES)
-      }
-
-      const accountId = this.sessionAccounts.get(client.sessionId)
-      if (accountId) {
-        if (payload.nickname !== undefined) {
-          void persistAccountNickname(accountId, player.nickname).catch((err: unknown) => {
-            console.error('[auth] Sauvegarde pseudo impossible', err)
-          })
-        }
-        void persistAccountAppearance(accountId, player.avatarId, {
-          outfitId: player.outfitId,
-          weaponId: player.weaponId,
-          accessoryId: player.accessoryId,
-        }).catch((err: unknown) => {
-          console.error('[auth] Sauvegarde apparence impossible', err)
-        })
+      if (!accountId) {
+        if (payload.avatarId !== undefined) player.avatarId = sanitizeAvatarId(payload.avatarId)
+        if (payload.outfitId !== undefined) player.outfitId = sanitizeAllowed(payload.outfitId, ALLOWED_OUTFITS)
+        if (payload.weaponId !== undefined) player.weaponId = sanitizeAllowed(payload.weaponId, ALLOWED_WEAPONS)
+        if (payload.accessoryId !== undefined) player.accessoryId = sanitizeAllowed(payload.accessoryId, ALLOWED_ACCESSORIES)
       }
     })
 
@@ -534,6 +605,7 @@ export class MamaRoom extends Room<MamaState> {
       if (!payload || typeof payload !== 'object') return
       if (payload.game !== 'collecte' && payload.game !== 'tir') return
       if (typeof payload.value !== 'number') return
+      if (!isValidScore(payload.game, payload.value)) return
 
       const now = Date.now()
       const lastScore = this.lastScoreAt.get(client.sessionId) ?? 0
@@ -548,6 +620,15 @@ export class MamaRoom extends Room<MamaState> {
         void saveBestScore(payload.game, name, value).catch((error: unknown) => {
           console.error('[persistence] Écriture du classement impossible', error)
         })
+      }
+      const accountId = this.sessionAccounts.get(client.sessionId)
+      if (accountId) {
+        const value = payload.game === 'collecte' ? Number(payload.value.toFixed(2)) : Math.round(payload.value)
+        void persistAccountBestScore(accountId, payload.game, value)
+          .then(() => sendAccountSnapshot(client, accountId))
+          .catch((error: unknown) => {
+            console.error('[persistence] Sauvegarde du record personnel impossible', error)
+          })
       }
     })
 
@@ -578,15 +659,35 @@ export class MamaRoom extends Room<MamaState> {
     })
 
     // Dépôt d'un objet au sol (anti-spam + limite de room + confirmation privée)
-    this.onMessage('drop_item', (client: Client, payload: DropItemPayload) => {
+    this.onMessage('drop_item', async (client: Client, payload: DropItemPayload) => {
       if (!payload || typeof payload !== 'object') return
       if (typeof payload.itemId !== 'string' || !TRANSFERABLE_ITEMS.has(payload.itemId)) return
-      if (this.state.droppedItems.size >= MAX_DROPPED_ITEMS) {
+      if (this.state.droppedItems.size + this.pendingDropCount >= MAX_DROPPED_ITEMS) {
         client.send('drop_rejected', { itemId: payload.itemId, reason: 'room_full' })
         return
       }
 
+      const accountId = this.sessionAccounts.get(client.sessionId)
+      const operationKey = `${client.sessionId}:${payload.itemId}`
+      if (!accountId || this.pendingInventoryOps.has(operationKey)) return
+      this.pendingInventoryOps.add(operationKey)
+      this.pendingDropCount += 1
+      let removed = false
+      try {
+        removed = await removeAccountItem(accountId, payload.itemId)
+      } catch (error) {
+        console.error('[economy] Dépôt d’objet impossible', error)
+        client.send('drop_rejected', { itemId: payload.itemId, reason: 'save_failed' })
+      } finally {
+        this.pendingInventoryOps.delete(operationKey)
+        this.pendingDropCount -= 1
+      }
+      if (!removed) {
+        client.send('drop_rejected', { itemId: payload.itemId, reason: 'not_owned' })
+        return
+      }
       const player = this.state.players.get(client.sessionId)
+      clearPlayerEquippedItem(player, payload.itemId)
       const drop = new DroppedItemState()
       drop.id = `d_${Date.now().toString(36)}_${nextDropSeq++}`
       drop.itemId = payload.itemId
@@ -597,30 +698,80 @@ export class MamaRoom extends Room<MamaState> {
 
       this.state.droppedItems.set(drop.id, drop)
       client.send('drop_accepted', { id: drop.id, itemId: drop.itemId })
+      await sendAccountSnapshot(client, accountId)
     })
 
     // Ramassage atomique : suppression immédiate côté serveur avant confirmation privée (anti-duplication)
-    this.onMessage('pickup_item', (client: Client, payload: PickupItemPayload) => {
+    this.onMessage('pickup_item', async (client: Client, payload: PickupItemPayload) => {
       if (!payload || typeof payload !== 'object' || typeof payload.id !== 'string') return
       const existing = this.state.droppedItems.get(payload.id)
       if (!existing) return
+      const accountId = this.sessionAccounts.get(client.sessionId)
+      if (!accountId || this.pendingInventoryOps.has(payload.id)) return
 
       const pickedId = existing.id
       const pickedItemId = existing.itemId
+      this.pendingInventoryOps.add(pickedId)
+      try {
+        await addAccountItem(accountId, pickedItemId)
+      } catch (error) {
+        console.error('[economy] Ramassage d’objet impossible', error)
+        return
+      } finally {
+        this.pendingInventoryOps.delete(pickedId)
+      }
+      if (this.state.droppedItems.get(pickedId) !== existing) return
       this.state.droppedItems.delete(pickedId)
       client.send('pickup_accepted', { id: pickedId, itemId: pickedItemId })
+      await sendAccountSnapshot(client, accountId)
     })
 
-    // Synchronisation privée du solde local (pour que les gains mini-jeux comptent en butin Vesper)
-    this.onMessage('wallet_sync', (client: Client, payload: WalletSyncPayload) => {
-      if (!payload || typeof payload !== 'object') return
-      if (typeof payload.delix !== 'number' || !Number.isFinite(payload.delix)) return
-      const clean = Math.max(0, Math.min(1_000_000, Math.floor(payload.delix)))
-      this.sessionDelix.set(client.sessionId, clean)
+    this.onMessage('shop_buy', async (client: Client, payload: ShopBuyPayload) => {
+      if (this.roomName !== 'shop' || typeof payload?.itemId !== 'string') return
+      const price = SHOP_ITEM_PRICES[payload.itemId]
+      const accountId = this.sessionAccounts.get(client.sessionId)
+      if (price === undefined || !accountId) {
+        client.send('shop_purchase_result', { ok: false, itemId: payload.itemId, reason: 'invalid_item' })
+        return
+      }
+      try {
+        const delix = await purchaseAccountItem(accountId, payload.itemId, price)
+        client.send('wallet_update', { delix })
+        client.send('shop_purchase_result', { ok: true, itemId: payload.itemId })
+        await sendAccountSnapshot(client, accountId)
+      } catch (error) {
+        const reason = error instanceof Error && error.message.toLowerCase().includes('solde insuffisant')
+          ? 'insufficient_funds'
+          : 'purchase_failed'
+        if (reason === 'purchase_failed') console.error('[economy] Achat boutique impossible', error)
+        client.send('shop_purchase_result', { ok: false, itemId: payload.itemId, reason })
+      }
     })
 
-    this.onMessage('wallet_reward', (client: Client, payload: WalletRewardPayload) => {
-      if (this.roomName !== 'terre' || !payload || typeof payload !== 'object') return
+    this.onMessage('save_account', async (client: Client) => {
+      const accountId = this.sessionAccounts.get(client.sessionId)
+      const player = this.state.players.get(client.sessionId)
+      if (!accountId || !player) {
+        client.send('account_saved', { ok: false, reason: 'not_connected' })
+        return
+      }
+      try {
+        await persistAccountNickname(accountId, player.nickname)
+        await persistAccountAppearance(accountId, player.avatarId, {
+          outfitId: player.outfitId,
+          weaponId: player.weaponId,
+          accessoryId: player.accessoryId,
+        })
+        await sendAccountSnapshot(client, accountId)
+        client.send('account_saved', { ok: true })
+      } catch (error) {
+        console.error('[persistence] Sauvegarde manuelle impossible', error)
+        client.send('account_saved', { ok: false, reason: 'save_failed' })
+      }
+    })
+
+    this.onMessage('wallet_reward', async (client: Client, payload: WalletRewardPayload) => {
+      if (!['terre', 'collecte', 'tir'].includes(this.roomName) || !payload || typeof payload !== 'object') return
       const amount = payload.amount
       if (typeof amount !== 'number' || !Number.isSafeInteger(amount) ||
           amount < 1 || amount > MAX_MINIGAME_REWARD) return
@@ -632,14 +783,17 @@ export class MamaRoom extends Room<MamaState> {
       if (now - lastReward < MINIGAME_REWARD_COOLDOWN_MS) return
       this.lastRewardAt.set(client.sessionId, now)
 
-      void grantAccountDelix(accountId, amount, 'minigame_reward').then((delix) => {
+      try {
+        const delix = await grantAccountDelix(accountId, amount, 'minigame_reward')
         if (!this.state.players.has(client.sessionId)) return
-        this.sessionDelix.set(client.sessionId, delix)
         client.send('wallet_update', { delix })
         client.send('wallet_rewarded', { amount })
-      }).catch((error: unknown) => {
+        await sendAccountSnapshot(client, accountId)
+      } catch (error) {
         console.error('[economy] Récompense mini-jeu impossible', error)
-      })
+        this.lastRewardAt.delete(client.sessionId)
+        client.send('wallet_reward_failed', { amount })
+      }
     })
 
     // Combat PvP strictement actif sur la planète de guerre Vesper
@@ -790,87 +944,105 @@ export class MamaRoom extends Room<MamaState> {
       // 3e mort : les Delix tombent en pièces; les skins restent, l'équipement non cosmétique est perdu.
       const dropX = victim.x
       const dropZ = victim.z
-      const victimBalance = Math.max(0, this.sessionDelix.get(payload.targetSessionId) ?? 0)
-      const totalBounty = victimBalance > 0 ? victimBalance : 30
-      const coinCount = victimBalance > 0 ? Math.min(8, Math.max(5, Math.ceil(victimBalance / 35))) : 3
-      const baseAmount = Math.floor(totalBounty / coinCount)
-      const remainder = totalBounty - baseAmount * coinCount
-
-      // Évite de dépasser la limite de pièces au sol
-      while (this.state.droppedCoins.size + coinCount > MAX_DROPPED_COINS) {
-        const oldestKey = this.state.droppedCoins.keys().next().value
-        if (typeof oldestKey !== 'string') break
-        this.state.droppedCoins.delete(oldestKey)
-      }
-
-      for (let i = 0; i < coinCount; i++) {
-        const coin = new DroppedCoinState()
-        const angle = (i / coinCount) * Math.PI * 2 + Math.random() * 0.45
-        const spread = 0.8 + Math.random() * 2.1
-        coin.id = `c_${Date.now().toString(36)}_${nextCoinSeq++}`
-        coin.amount = Math.max(1, baseAmount + (i < remainder ? 1 : 0))
-        coin.x = clampFinite(dropX + Math.cos(angle) * spread, -WORLD_BOUNDS + 4, WORLD_BOUNDS - 4, dropX)
-        coin.y = 1.6 + Math.random() * 0.6
-        coin.z = clampFinite(dropZ + Math.sin(angle) * spread, -WORLD_BOUNDS + 4, WORLD_BOUNDS - 4, dropZ)
-        coin.ts = now
-        this.state.droppedCoins.set(coin.id, coin)
-      }
-
-      // Réinitialisation complète côté serveur (seuls les Delix sont tombés au sol)
       const accountId = this.sessionAccounts.get(payload.targetSessionId)
       if (!accountId) return
       const victimSessionId = payload.targetSessionId
       const killerNickname = attacker.nickname
-      this.sessionDelix.set(payload.targetSessionId, VESPER_WIPE_DELIX)
-      victim.hp = 100
-      victim.deaths = 0
-      victim.kills = 0
-      victim.alive = true
+      void resetAccountAfterVesperWipe(accountId, VESPER_WIPE_DELIX).then(async (reset) => {
+        const newDelix = reset.newBalance
+        const totalBounty = reset.droppedBalance
+        const coinCount = totalBounty > 0
+          ? Math.min(8, totalBounty, Math.max(5, Math.ceil(totalBounty / 35)))
+          : 0
+        const baseAmount = coinCount > 0 ? Math.floor(totalBounty / coinCount) : 0
+        const remainder = coinCount > 0 ? totalBounty - baseAmount * coinCount : 0
 
-      this.broadcast('pvp_kill', {
-        killerId: client.sessionId,
-        killerNickname: attacker.nickname,
-        victimId: payload.targetSessionId,
-        victimNickname: victim.nickname,
-        victimDeaths: VESPER_MAX_DEATHS,
-        eliminated: true,
-        weaponId: payload.weaponId,
-      })
-      this.broadcast('pvp_eliminated', {
-        sessionId: payload.targetSessionId,
-        nickname: victim.nickname,
-        killerNickname: attacker.nickname,
-        x: dropX,
-        z: dropZ,
-        coinCount,
-        totalBounty,
-      })
-      void resetAccountAfterVesperWipe(accountId, VESPER_WIPE_DELIX).then((newDelix) => {
-        if (!this.state.players.has(victimSessionId)) return
-        this.sessionDelix.set(victimSessionId, newDelix)
-        victimClient?.send('pvp_wipe', { newDelix, killerNickname })
-        victimClient?.send('wallet_update', { delix: newDelix })
+        while (this.state.droppedCoins.size + coinCount > MAX_DROPPED_COINS) {
+          const oldestKey = this.state.droppedCoins.keys().next().value
+          if (typeof oldestKey !== 'string') break
+          this.state.droppedCoins.delete(oldestKey)
+        }
+        for (let i = 0; i < coinCount; i++) {
+          const coin = new DroppedCoinState()
+          const angle = (i / coinCount) * Math.PI * 2 + Math.random() * 0.45
+          const spread = 0.8 + Math.random() * 2.1
+          coin.id = `c_${Date.now().toString(36)}_${nextCoinSeq++}`
+          coin.amount = baseAmount + (i < remainder ? 1 : 0)
+          coin.x = clampFinite(dropX + Math.cos(angle) * spread, -WORLD_BOUNDS + 4, WORLD_BOUNDS - 4, dropX)
+          coin.y = 1.6 + Math.random() * 0.6
+          coin.z = clampFinite(dropZ + Math.sin(angle) * spread, -WORLD_BOUNDS + 4, WORLD_BOUNDS - 4, dropZ)
+          coin.ts = now
+          this.state.droppedCoins.set(coin.id, coin)
+        }
+
+        if (this.state.players.has(victimSessionId)) {
+          victim.hp = 100
+          victim.deaths = 0
+          victim.kills = 0
+          victim.alive = true
+          victim.outfitId = ''
+          victim.weaponId = ''
+          victim.accessoryId = ''
+          victimClient?.send('pvp_wipe', { newDelix, killerNickname })
+          victimClient?.send('wallet_update', { delix: newDelix })
+          if (victimClient) await sendAccountSnapshot(victimClient, accountId)
+        }
+        this.broadcast('pvp_kill', {
+          killerId: client.sessionId,
+          killerNickname,
+          victimId: victimSessionId,
+          victimNickname: victim.nickname,
+          victimDeaths: VESPER_MAX_DEATHS,
+          eliminated: true,
+          weaponId: payload.weaponId,
+        })
+        this.broadcast('pvp_eliminated', {
+          sessionId: victimSessionId,
+          nickname: victim.nickname,
+          killerNickname,
+          x: dropX,
+          z: dropZ,
+          coinCount,
+          totalBounty,
+        })
       }).catch((error: unknown) => {
         console.error('[economy] Réinitialisation Vesper impossible', error)
+        if (this.state.players.has(victimSessionId)) {
+          attacker.kills = Math.max(0, attacker.kills - 1)
+          victim.hp = 100
+          victim.deaths = VESPER_MAX_DEATHS - 1
+          victim.alive = true
+          victimClient?.send('pvp_wipe_failed')
+        }
       })
     })
 
     // Ramassage atomique d'une pièce de Delix sur Vesper (anti-duplication)
-    this.onMessage('pickup_coin', (client: Client, payload: PickupCoinPayload) => {
+    this.onMessage('pickup_coin', async (client: Client, payload: PickupCoinPayload) => {
       if (this.roomName !== 'vesper') return
       if (!payload || typeof payload !== 'object' || typeof payload.id !== 'string') return
 
       const coin = this.state.droppedCoins.get(payload.id)
-      if (!coin) return
+      const accountId = this.sessionAccounts.get(client.sessionId)
+      if (!coin || !accountId || this.pendingCoins.has(payload.id)) return
       const amount = coin.amount
+      this.pendingCoins.add(payload.id)
+      let nextBalance: number
+      try {
+        nextBalance = await grantAccountDelix(accountId, amount, 'vesper_coin_pickup')
+      } catch (error) {
+        console.error('[economy] Ramassage de Delix impossible', error)
+        client.send('coin_pickup_failed', { id: payload.id })
+        return
+      } finally {
+        this.pendingCoins.delete(payload.id)
+      }
+      if (this.state.droppedCoins.get(payload.id) !== coin) return
       this.state.droppedCoins.delete(payload.id)
-
-      const currentBalance = Math.max(0, this.sessionDelix.get(client.sessionId) ?? 0)
-      const nextBalance = currentBalance + amount
-      this.sessionDelix.set(client.sessionId, nextBalance)
 
       client.send('wallet_update', { delix: nextBalance })
       client.send('coin_picked', { id: payload.id, amount })
+      await sendAccountSnapshot(client, accountId)
     })
 
     // Échanges P2P strictement privés (client.send ciblé uniquement entre les 2 joueurs)
@@ -952,7 +1124,7 @@ export class MamaRoom extends Room<MamaState> {
       this.emitTradeState(trade)
     })
 
-    this.onMessage('trade_confirm', (client: Client, payload: TradeIdPayload) => {
+    this.onMessage('trade_confirm', async (client: Client, payload: TradeIdPayload) => {
       if (!payload || typeof payload !== 'object' || typeof payload.tradeId !== 'string') return
       const trade = this.trades.get(payload.tradeId)
       if (!trade || !trade.accepted) return
@@ -966,30 +1138,68 @@ export class MamaRoom extends Room<MamaState> {
         const aClient = this.findClientBySession(trade.aId)
         const bClient = this.findClientBySession(trade.bId)
         this.trades.delete(trade.id)
-        this.playerTrade.delete(trade.aId)
-        this.playerTrade.delete(trade.bId)
 
         if (!aClient || !bClient) {
+          this.playerTrade.delete(trade.aId)
+          this.playerTrade.delete(trade.bId)
           aClient?.send('trade_cancelled', { tradeId: trade.id, reason: 'disconnected' })
           bClient?.send('trade_cancelled', { tradeId: trade.id, reason: 'disconnected' })
           return
         }
 
-        // Swap atomique transmis uniquement aux deux participants
-        aClient.send('trade_complete', {
-          tradeId: trade.id,
-          giveItems: offerA.items,
-          giveDelix: offerA.delix,
-          receiveItems: offerB.items,
-          receiveDelix: offerB.delix,
-        })
-        bClient.send('trade_complete', {
-          tradeId: trade.id,
-          giveItems: offerB.items,
-          giveDelix: offerB.delix,
-          receiveItems: offerA.items,
-          receiveDelix: offerA.delix,
-        })
+        const accountAId = this.sessionAccounts.get(trade.aId)
+        const accountBId = this.sessionAccounts.get(trade.bId)
+        if (!accountAId || !accountBId) {
+          this.playerTrade.delete(trade.aId)
+          this.playerTrade.delete(trade.bId)
+          aClient.send('trade_error', { reason: 'settlement_failed' })
+          bClient.send('trade_error', { reason: 'settlement_failed' })
+          return
+        }
+
+        try {
+          await settleAccountTrade(
+            accountAId,
+            accountBId,
+            offerA.items,
+            offerA.delix,
+            offerB.items,
+            offerB.delix,
+          )
+          this.playerTrade.delete(trade.aId)
+          this.playerTrade.delete(trade.bId)
+          for (const itemId of offerA.items.filter((itemId) => !offerB.items.includes(itemId))) {
+            clearPlayerEquippedItem(this.state.players.get(trade.aId), itemId)
+          }
+          for (const itemId of offerB.items.filter((itemId) => !offerA.items.includes(itemId))) {
+            clearPlayerEquippedItem(this.state.players.get(trade.bId), itemId)
+          }
+          // Swap atomique confirmé seulement après validation et écriture des deux comptes.
+          aClient.send('trade_complete', {
+            tradeId: trade.id,
+            giveItems: offerA.items,
+            giveDelix: offerA.delix,
+            receiveItems: offerB.items,
+            receiveDelix: offerB.delix,
+          })
+          bClient.send('trade_complete', {
+            tradeId: trade.id,
+            giveItems: offerB.items,
+            giveDelix: offerB.delix,
+            receiveItems: offerA.items,
+            receiveDelix: offerA.delix,
+          })
+          await Promise.all([
+            sendAccountSnapshot(aClient, accountAId),
+            sendAccountSnapshot(bClient, accountBId),
+          ])
+        } catch (error) {
+          this.playerTrade.delete(trade.aId)
+          this.playerTrade.delete(trade.bId)
+          console.error('[economy] Échange impossible', error)
+          aClient.send('trade_error', { reason: 'settlement_failed' })
+          bClient.send('trade_error', { reason: 'settlement_failed' })
+        }
         return
       }
 
@@ -1052,7 +1262,6 @@ export class MamaRoom extends Room<MamaState> {
     player.kills = 0
     player.alive = true
 
-    this.sessionDelix.set(client.sessionId, Math.max(0, Math.floor(account.delix)))
     if (this.roomName === 'vesper') {
       this.spawnShieldUntil.set(client.sessionId, Date.now() + PVP_SHIELD_MS)
     }
@@ -1086,7 +1295,6 @@ export class MamaRoom extends Room<MamaState> {
     this.guardStartedAt.delete(client.sessionId)
     this.guardYaw.delete(client.sessionId)
     this.spawnShieldUntil.delete(client.sessionId)
-    this.sessionDelix.delete(client.sessionId)
     const activeTradeId = this.playerTrade.get(client.sessionId)
     if (activeTradeId) {
       this.cancelTrade(activeTradeId, 'disconnected')

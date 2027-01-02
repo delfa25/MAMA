@@ -367,7 +367,15 @@ export function VesperHUD({
             pointerEvents: 'auto',
           }}
         >
-          <CombatButton label="TIR" title="Tirer / attaque rapide" onClick={onFire} accent="#f97316" />
+          <CombatButton
+            label="TIR"
+            title="Tirer / attaque rapide pendant le déplacement"
+            onPointerDown={(event) => {
+              event.preventDefault()
+              onFire()
+            }}
+            accent="#f97316"
+          />
           <CombatButton label="LOURD" title="Coup lourd (F)" onClick={onHeavyAttack} accent="#ef4444" />
           <CombatButton
             label="GARDE"

@@ -58,6 +58,7 @@ import {
   COLLECTE_COLLIDERS,
   COLLECTE_ROOM_BOUNDS,
   createInitialHudState,
+  saveBestTime,
   type MiniGame1HudState,
 } from './games/MiniGame1/constants'
 import { MiniGame2 } from './games/MiniGame2'
@@ -67,6 +68,7 @@ import {
   TIR_COLLIDERS,
   TIR_ROOM_BOUNDS,
   createInitialMg2HudState,
+  saveMg2BestScore,
   type MiniGame2HudState,
 } from './games/MiniGame2/constants'
 import { resolveActiveRangeWeapon } from './procedural/weaponStats'
@@ -100,8 +102,13 @@ import {
   type TradeStateEvent,
   type TradeWaitingEvent,
 } from './network/colyseusClient'
-import { loadAvatarId, saveAvatarId, type AvatarId } from './constants/avatars'
-import { getShopItem } from './data/shopCatalog'
+import {
+  loadAvatarId,
+  normalizeAvatarId,
+  saveAvatarId,
+  type AvatarId,
+} from './constants/avatars'
+import { getShopItem, getSkinItemByAvatarId } from './data/shopCatalog'
 import {
   loadGraphicsQuality,
   saveGraphicsQuality,
@@ -111,7 +118,6 @@ import {
 import {
   addDelix,
   addOwnedItem,
-  applyTradeSwap,
   equipShopItem,
   loadEconomyState,
   purchaseShopItem,
@@ -213,6 +219,7 @@ export default function App() {
   const [isGraphicsSettingsOpen, setIsGraphicsSettingsOpen] = useState(false)
   const [authToken, setAuthToken] = useState<string | null>(() => loadStoredAuthToken())
   const [account, setAccount] = useState<AccountProfile | null>(() => loadStoredAccount())
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
   const [isAuthChecking, setIsAuthChecking] = useState<boolean>(() => Boolean(loadStoredAuthToken()))
   const [isAuthPersistent, setIsAuthPersistent] = useState<boolean | null>(null)
   const [isChatFocused, setIsChatFocused] = useState(false)
@@ -228,6 +235,7 @@ export default function App() {
   const [playerColor, setPlayerColor] = useState<string>(() => loadPlayerColor())
   const [economy, setEconomy] = useState<EconomyState>(() => loadEconomyState(loadAvatarId()))
   const [networkSnapshot, setNetworkSnapshot] = useState<NetworkSnapshot>(INITIAL_NETWORK_SNAPSHOT)
+  const isAuthPersistentRef = useRef(isAuthPersistent)
 
   // États d'échange P2P privé
   const [incomingTradeInvite, setIncomingTradeInvite] = useState<TradeInviteEvent | null>(null)
@@ -349,10 +357,15 @@ export default function App() {
     weaponId: economy.equipped.weaponId,
     accessoryId: economy.equipped.accessoryId,
   })
+  const pendingShopPurchaseRef = useRef<string | null>(null)
 
   useEffect(() => {
     activeSceneRef.current = activeScene
   }, [activeScene])
+
+  useEffect(() => {
+    isAuthPersistentRef.current = isAuthPersistent
+  }, [isAuthPersistent])
 
   useEffect(() => {
     nicknameRef.current = nickname
@@ -361,12 +374,6 @@ export default function App() {
   useEffect(() => {
     mySessionIdRef.current = networkSnapshot.sessionId
   }, [networkSnapshot.sessionId])
-
-  useEffect(() => {
-    if (networkSnapshot.status === 'connected') {
-      networkClientRef.current?.syncWallet(economy.delix)
-    }
-  }, [economy.delix, networkSnapshot.status])
 
   const syncProfile = useCallback(
     (nextName: string, nextEconomy: EconomyState) => {
@@ -468,11 +475,16 @@ export default function App() {
   const handleAwardDelix = useCallback(
     (amount: number) => {
       if (amount <= 0) return
+      const online = networkSnapshot.status === 'connected'
       if (networkClientRef.current?.awardDelix(amount)) return
+      if (online) {
+        showToast('Gain non confirmé par le serveur')
+        return
+      }
       setEconomy((prev) => addDelix(prev, amount))
-      showToast(`+${amount} Delix`)
+      showToast(`+${amount} Delix · sauvegarde locale uniquement`)
     },
-    [showToast],
+    [networkSnapshot.status, showToast],
   )
 
   const handleGraphicsQualityChange = (quality: GraphicsQuality) => {
@@ -525,28 +537,73 @@ export default function App() {
             saveEconomyState(next)
             return next
           })
-          setAccount((prev) => (prev ? { ...prev, delix } : prev))
+          setAccount((prev) => {
+            if (!prev) return prev
+            const next = { ...prev, delix }
+            const token = loadStoredAuthToken()
+            if (token) saveStoredAuth(token, next)
+            return next
+          })
         },
         onWalletReward: (amount) => {
           showToast(`+${amount} Delix`)
         },
+        onWalletRewardFailed: () => {
+          showToast('Gain non sauvegardé · vérifie la connexion')
+        },
+        onShopPurchaseResult: ({ ok, reason }) => {
+          if (ok) {
+            showToast('Achat confirmé · sauvegarde automatique')
+          } else {
+            pendingShopPurchaseRef.current = null
+            showToast(reason === 'insufficient_funds' ? 'Solde Delix insuffisant' : 'Achat impossible')
+          }
+        },
+        onAccountSaved: (ok) => {
+          setSaveStatus(ok ? 'saved' : 'error')
+          showToast(
+            ok
+              ? isAuthPersistentRef.current === false
+                ? 'Sauvegardé en mémoire · configure PostgreSQL pour conserver le compte'
+                : 'Compte sauvegardé'
+              : 'Sauvegarde impossible · réessaie',
+          )
+        },
+        onProfileUpdateFailed: () => {
+          showToast('Équipement non sauvegardé · vérifie tes articles')
+        },
         onAccountProfile: (profile) => {
           setAccount(profile)
+          const token = loadStoredAuthToken()
+          if (token) saveStoredAuth(token, profile)
+          if (profile.bestScores.collecte !== undefined) saveBestTime(profile.bestScores.collecte)
+          if (profile.bestScores.tir !== undefined) saveMg2BestScore(profile.bestScores.tir)
           const savedName = saveNickname(profile.nickname)
           setNickname(savedName)
-          setEconomy((prev) => {
-            const ownedSet = new Set(prev.ownedIds)
-            for (const entry of profile.inventory) {
-              if (getShopItem(entry.itemId)) ownedSet.add(entry.itemId)
-            }
-            const next: EconomyState = {
-              ...prev,
-              delix: profile.delix,
-              ownedIds: Array.from(ownedSet),
-            }
-            saveEconomyState(next)
-            return next
-          })
+          const ownedIds = Array.from(
+            new Set(profile.inventory.map((entry) => entry.itemId).filter((id) => Boolean(getShopItem(id)))),
+          )
+          if (!ownedIds.includes('skin_elf_male')) ownedIds.push('skin_elf_male')
+          const skinId = getSkinItemByAvatarId(normalizeAvatarId(profile.avatarId))?.id ?? 'skin_elf_male'
+          let next: EconomyState = {
+            delix: profile.delix,
+            ownedIds,
+            equipped: {
+              skinId: ownedIds.includes(skinId) ? skinId : 'skin_elf_male',
+              outfitId: profile.equipment.outfitId ?? '',
+              weaponId: profile.equipment.weaponId ?? '',
+              accessoryId: profile.equipment.accessoryId ?? '',
+            },
+          }
+          const pendingItemId = pendingShopPurchaseRef.current
+          const shouldEquipPurchased = pendingItemId !== null && ownedIds.includes(pendingItemId)
+          if (shouldEquipPurchased && pendingItemId) {
+            next = equipShopItem(next, pendingItemId)
+            pendingShopPurchaseRef.current = null
+            syncProfile(profile.nickname, next)
+          }
+          saveEconomyState(next)
+          setEconomy(next)
         },
         onSessionReplaced: () => {
           showToast('Session ouverte dans un autre onglet')
@@ -561,7 +618,13 @@ export default function App() {
           showToast(`Déposé : ${name}`)
         },
         onDropRejected: ({ reason }) => {
-          showToast(reason === 'room_full' ? 'Trop d’objets au sol dans cette salle' : 'Dépôt refusé')
+          showToast(
+            reason === 'room_full'
+              ? 'Trop d’objets au sol dans cette salle'
+              : reason === 'not_owned'
+                ? 'Cet article ne t’appartient plus'
+                : 'Dépôt refusé · sauvegarde impossible',
+          )
         },
         onPickupAccepted: ({ itemId }) => {
           setEconomy((prev) => addOwnedItem(prev, itemId))
@@ -580,21 +643,10 @@ export default function App() {
           setIsBagOpen(false)
           setActiveTrade(state)
         },
-        onTradeComplete: (swap) => {
+        onTradeComplete: () => {
           setIncomingTradeInvite(null)
           setWaitingTrade(null)
           setActiveTrade(null)
-          setEconomy((prev) => {
-            const next = applyTradeSwap(
-              prev,
-              swap.giveItems,
-              swap.giveDelix,
-              swap.receiveItems,
-              swap.receiveDelix,
-            )
-            syncProfile(nicknameRef.current, next)
-            return next
-          })
           showToast('Échange effectué !')
         },
         onTradeCancelled: ({ reason }) => {
@@ -607,7 +659,14 @@ export default function App() {
         },
         onTradeError: ({ reason }) => {
           setWaitingTrade(null)
-          showToast(reason === 'busy' ? 'Joueur déjà en échange' : 'Joueur introuvable')
+          setActiveTrade(null)
+          showToast(
+            reason === 'busy'
+              ? 'Joueur déjà en échange'
+              : reason === 'not_found'
+                ? 'Joueur introuvable'
+                : 'Échange refusé · solde ou inventaire modifié',
+          )
         },
         onPvpDamaged: (ev) => {
           setVesperHp(Math.max(0, Math.min(100, Math.round(ev.hp))))
@@ -661,6 +720,10 @@ export default function App() {
           showToast(`3e mort ! Tout perdu · ${ev.newDelix} DLX laissés pour recommencer`)
           navigateToRef.current?.('hub')
         },
+        onPvpWipeFailed: () => {
+          setVesperHp(100)
+          showVesperBanner('Sauvegarde Vesper impossible · aucun objet perdu', 2600)
+        },
         onCoinPicked: (ev) => {
           playCoinPickup()
           showToast(`+${ev.amount} Delix ramassé`)
@@ -690,7 +753,14 @@ export default function App() {
         window.clearTimeout(vesperShieldTimerRef.current)
       }
     }
-  }, [handleChatHistory, handleChatMessage, showToast, showVesperBanner, syncProfile, triggerVesperShield])
+  }, [
+    handleChatHistory,
+    handleChatMessage,
+    showToast,
+    showVesperBanner,
+    syncProfile,
+    triggerVesperShield,
+  ])
 
   // Vérifie la session sauvegardée au démarrage (compte obligatoire pour entrer)
   useEffect(() => {
@@ -873,17 +943,43 @@ export default function App() {
     syncProfile(nicknameRef.current, economy)
   }, [economy, syncProfile])
 
+  const handleSaveAccount = useCallback(() => {
+    setSaveStatus('saving')
+    if (!networkClientRef.current?.saveAccount()) {
+      setSaveStatus('error')
+      showToast('Connexion serveur requise pour sauvegarder le compte')
+    }
+  }, [showToast])
+
   const handleBuyItem = useCallback(
     (itemId: string) => {
+      if (economy.ownedIds.includes(itemId)) {
+        setEconomy((prev) => {
+          const next = equipShopItem(prev, itemId)
+          syncProfile(nickname, next)
+          return next
+        })
+        return
+      }
+
+      pendingShopPurchaseRef.current = itemId
+      if (networkClientRef.current?.buyShopItem(itemId)) return
+      pendingShopPurchaseRef.current = null
+
       setEconomy((prev) => {
         const res = purchaseShopItem(prev, itemId)
         if (res.ok) {
           syncProfile(nickname, res.state)
+          if (networkSnapshot.status !== 'connected') {
+            showToast('Achat local · non synchronisé au compte')
+          }
+        } else {
+          showToast(prev.delix < (getShopItem(itemId)?.price ?? 0) ? 'Solde Delix insuffisant' : 'Achat impossible')
         }
         return res.state
       })
     },
-    [nickname, syncProfile],
+    [economy.ownedIds, networkSnapshot.status, nickname, showToast, syncProfile],
   )
 
   const handleEquipItem = useCallback(
@@ -1305,8 +1401,11 @@ export default function App() {
         onColorChange={handleChangeColor}
         economy={economy}
         connectionStatus={networkSnapshot.status}
+        isPersistent={isAuthPersistent}
+        saveStatus={saveStatus}
         nearbyPlayers={networkSnapshot.roster}
         onClose={() => setIsBagOpen(false)}
+        onSave={handleSaveAccount}
         onEquip={handleEquipItem}
         onDrop={handleDropItem}
         onRequestTrade={handleRequestTrade}

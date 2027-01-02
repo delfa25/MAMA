@@ -15,8 +15,11 @@ export interface InventoryBagProps {
   onColorChange: (color: string) => void
   economy: EconomyState
   connectionStatus: ConnectionStatus
+  isPersistent: boolean | null
+  saveStatus: 'idle' | 'saving' | 'saved' | 'error'
   nearbyPlayers: RemotePlayerSummary[]
   onClose: () => void
+  onSave: () => void
   onEquip: (itemId: string) => void
   onDrop: (itemId: string) => void
   onRequestTrade: (targetSessionId: string) => void
@@ -48,8 +51,11 @@ export function InventoryBag({
   onColorChange,
   economy,
   connectionStatus,
+  isPersistent,
+  saveStatus,
   nearbyPlayers,
   onClose,
+  onSave,
   onEquip,
   onDrop,
   onRequestTrade,
@@ -205,23 +211,56 @@ export function InventoryBag({
               {ownedItems.length} article{ownedItems.length > 1 ? 's' : ''} · Solde privé :{' '}
               <strong style={{ color: '#fbbf24' }}>{economy.delix} DLX</strong>
             </span>
+            <div role="status" style={{ fontSize: '11px', color: saveStatus === 'error' ? '#fca5a5' : '#94a3b8', marginTop: 3 }}>
+              {saveStatus === 'saving'
+                ? 'Sauvegarde en cours…'
+                : saveStatus === 'saved'
+                  ? isPersistent === false
+                    ? 'Sauvegardé en mémoire · non durable'
+                    : 'Compte sauvegardé'
+                  : saveStatus === 'error'
+                    ? 'Échec de sauvegarde'
+                    : isPersistent === false
+                      ? 'Serveur sans PostgreSQL · données volatiles'
+                      : 'Sauvegarde automatique activée'}
+            </div>
           </div>
-          <button
-            type="button"
-            aria-label="Fermer le sac"
-            onClick={handleRequestClose}
-            style={{
-              background: 'transparent',
-              border: 'none',
-              color: '#94a3b8',
-              fontSize: '22px',
-              lineHeight: 1,
-              cursor: 'pointer',
-              padding: '2px 6px',
-            }}
-          >
-            ×
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button
+              type="button"
+              onClick={onSave}
+              disabled={!isOnline || saveStatus === 'saving'}
+              title={!isOnline ? 'Connexion au serveur requise pour sauvegarder le compte' : 'Sauvegarder le compte maintenant'}
+              style={{
+                border: '1px solid rgba(0, 240, 255, 0.55)',
+                borderRadius: '7px',
+                background: isOnline ? 'rgba(0, 240, 255, 0.14)' : '#1e293b',
+                color: isOnline ? '#a5f3fc' : '#64748b',
+                fontSize: '11px',
+                fontWeight: 700,
+                padding: '7px 9px',
+                cursor: isOnline && saveStatus !== 'saving' ? 'pointer' : 'not-allowed',
+              }}
+            >
+              {saveStatus === 'saving' ? 'Sauvegarde…' : 'Sauvegarder'}
+            </button>
+            <button
+              type="button"
+              aria-label="Fermer le sac"
+              onClick={handleRequestClose}
+              style={{
+                background: 'transparent',
+                border: 'none',
+                color: '#94a3b8',
+                fontSize: '22px',
+                lineHeight: 1,
+                cursor: 'pointer',
+                padding: '2px 6px',
+              }}
+            >
+              ×
+            </button>
+          </div>
         </div>
 
         <section aria-label="Signature de l’avatar" style={{ padding: '10px 14px', borderBottom: '1px solid rgba(148, 163, 184, 0.16)' }}>

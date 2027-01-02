@@ -12,11 +12,18 @@ import {
   findAccountByEmail,
   findAccountBySessionToken,
   isPersistenceActive,
+  addPlayerItem,
+  loadAccountById,
+  purchaseItem,
   registerAccountRecord,
+  removePlayerItem,
   resetVesperAccount,
   revokeSessionRecord,
+  savePlayerBestScore,
   savePlayerAppearance,
   savePlayerNickname,
+  settlePlayerTrade,
+  type ScoreGame,
   type AccountProfile,
   type SessionRecord,
 } from '../persistence/database.js'
@@ -139,6 +146,7 @@ function toPublicAccount(account: MemoryAccount | AccountProfile): AccountProfil
     equipment: { ...account.equipment },
     delix: account.delix,
     inventory: account.inventory.map((i) => ({ ...i })),
+    bestScores: { ...account.bestScores },
   }
 }
 
@@ -230,6 +238,7 @@ export async function registerAccount(input: {
     equipment: {},
     delix: INITIAL_DELIX,
     inventory: DEFAULT_OWNED_ITEMS.map((itemId) => ({ itemId, quantity: 1 })),
+    bestScores: {},
   }
   memoryAccountsByEmail.set(email, mem)
   memoryAccountsById.set(id, mem)
@@ -336,6 +345,11 @@ export async function persistAccountAppearance(
   }
   const mem = memoryAccountsById.get(playerId)
   if (mem) {
+    const skinId = avatarId === 'mama_self' ? 'skin_mama_self' : `skin_${avatarId}`
+    const equippedIds = [skinId, ...Object.values(equipment).filter(Boolean)]
+    if (equippedIds.some((itemId) => !mem.inventory.some((entry) => entry.itemId === itemId))) {
+      throw new Error('Article équipé non possédé')
+    }
     mem.avatarId = avatarId
     mem.equipment = { ...equipment }
   }
@@ -365,7 +379,10 @@ export async function grantAccountDelix(playerId: string, amount: number, reason
   return account.delix
 }
 
-export async function resetAccountAfterVesperWipe(playerId: string, starterDelix: number): Promise<number> {
+export async function resetAccountAfterVesperWipe(
+  playerId: string,
+  starterDelix: number,
+): Promise<{ newBalance: number; droppedBalance: number }> {
   if (!Number.isSafeInteger(starterDelix) || starterDelix < 0) {
     throw new Error('Montant de Delix invalide')
   }
@@ -374,10 +391,131 @@ export async function resetAccountAfterVesperWipe(playerId: string, starterDelix
   }
   const account = memoryAccountsById.get(playerId)
   if (!account) throw new Error('Profil absent')
+  const droppedBalance = account.delix
   account.delix = starterDelix
   account.inventory = account.inventory.filter((item) => item.itemId.startsWith('skin_'))
   account.equipment = {}
+  return { newBalance: account.delix, droppedBalance }
+}
+
+export async function purchaseAccountItem(
+  playerId: string,
+  itemId: string,
+  price: number,
+): Promise<number> {
+  if (!Number.isSafeInteger(price) || price < 0) throw new Error('Prix invalide')
+  if (isPersistenceActive()) return purchaseItem(playerId, itemId, price)
+  const account = memoryAccountsById.get(playerId)
+  if (!account) throw new Error('Profil absent')
+  if (account.inventory.some((item) => item.itemId === itemId)) return account.delix
+  if (account.delix < price) throw new Error('Solde insuffisant')
+  account.delix -= price
+  account.inventory.push({ itemId, quantity: 1 })
   return account.delix
+}
+
+export async function removeAccountItem(playerId: string, itemId: string): Promise<boolean> {
+  if (isPersistenceActive()) return removePlayerItem(playerId, itemId)
+  const account = memoryAccountsById.get(playerId)
+  if (!account) throw new Error('Profil absent')
+  const index = account.inventory.findIndex((item) => item.itemId === itemId && item.quantity > 0)
+  if (index < 0) return false
+  const entry = account.inventory[index]
+  if (!entry) return false
+  if (entry.quantity > 1) entry.quantity -= 1
+  else {
+    account.inventory.splice(index, 1)
+    if (itemId.startsWith('skin_') && account.avatarId === itemId.slice('skin_'.length)) {
+      account.avatarId = 'elf_male'
+    }
+    for (const [slot, equippedId] of Object.entries(account.equipment)) {
+      if (equippedId === itemId) account.equipment[slot] = ''
+    }
+  }
+  return true
+}
+
+export async function addAccountItem(playerId: string, itemId: string): Promise<boolean> {
+  if (isPersistenceActive()) return addPlayerItem(playerId, itemId)
+  const account = memoryAccountsById.get(playerId)
+  if (!account) throw new Error('Profil absent')
+  const existing = account.inventory.find((item) => item.itemId === itemId)
+  if (existing) existing.quantity += 1
+  else account.inventory.push({ itemId, quantity: 1 })
+  return true
+}
+
+export async function settleAccountTrade(
+  playerAId: string,
+  playerBId: string,
+  itemsA: string[],
+  delixA: number,
+  itemsB: string[],
+  delixB: number,
+): Promise<{ balanceA: number; balanceB: number }> {
+  if (isPersistenceActive()) {
+    return settlePlayerTrade(playerAId, playerBId, itemsA, delixA, itemsB, delixB)
+  }
+  const accountA = memoryAccountsById.get(playerAId)
+  const accountB = memoryAccountsById.get(playerBId)
+  if (!accountA || !accountB || playerAId === playerBId) throw new Error('Profil absent')
+  if (accountA.delix < delixA || accountB.delix < delixB) throw new Error('Solde insuffisant')
+  for (const [account, items] of [[accountA, itemsA], [accountB, itemsB]] as const) {
+    const unique = new Set(items)
+    if (unique.size !== items.length || items.some((id) => !account.inventory.some((item) => item.itemId === id))) {
+      throw new Error('Article non possédé')
+    }
+  }
+  const transferItem = (from: MemoryAccount, to: MemoryAccount, itemId: string): void => {
+    const index = from.inventory.findIndex((item) => item.itemId === itemId)
+    const entry = from.inventory[index]
+    if (!entry) throw new Error('Article non possédé')
+    if (entry.quantity > 1) entry.quantity -= 1
+    else {
+      from.inventory.splice(index, 1)
+      if (itemId.startsWith('skin_') && from.avatarId === itemId.slice('skin_'.length)) {
+        from.avatarId = 'elf_male'
+      }
+      for (const [slot, equippedId] of Object.entries(from.equipment)) {
+        if (equippedId === itemId) from.equipment[slot] = ''
+      }
+    }
+    const received = to.inventory.find((item) => item.itemId === itemId)
+    if (received) received.quantity += 1
+    else to.inventory.push({ itemId, quantity: 1 })
+  }
+  for (const itemId of itemsA.filter((itemId) => !itemsB.includes(itemId))) {
+    transferItem(accountA, accountB, itemId)
+  }
+  for (const itemId of itemsB.filter((itemId) => !itemsA.includes(itemId))) {
+    transferItem(accountB, accountA, itemId)
+  }
+  accountA.delix = accountA.delix - delixA + delixB
+  accountB.delix = accountB.delix - delixB + delixA
+  return { balanceA: accountA.delix, balanceB: accountB.delix }
+}
+
+export async function persistAccountBestScore(
+  playerId: string,
+  game: ScoreGame,
+  value: number,
+): Promise<void> {
+  if (isPersistenceActive()) {
+    await savePlayerBestScore(playerId, game, value)
+    return
+  }
+  const account = memoryAccountsById.get(playerId)
+  if (!account) throw new Error('Profil absent')
+  const previous = account.bestScores[game]
+  if (previous === undefined || (game === 'collecte' ? value < previous : value > previous)) {
+    account.bestScores[game] = value
+  }
+}
+
+export async function loadAccountSnapshot(playerId: string): Promise<AccountProfile | null> {
+  if (isPersistenceActive()) return loadAccountById(playerId)
+  const account = memoryAccountsById.get(playerId)
+  return account ? toPublicAccount(account) : null
 }
 
 export function createAuthRouter(): Router {

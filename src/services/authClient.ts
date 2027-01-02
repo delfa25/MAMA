@@ -8,6 +8,7 @@ export interface AccountProfile {
   equipment: Record<string, string>
   delix: number
   inventory: { itemId: string; quantity: number }[]
+  bestScores: Partial<Record<'collecte' | 'tir', number>>
 }
 
 export interface AuthSessionResult {
@@ -50,6 +51,7 @@ export function loadStoredAccount(): AccountProfile | null {
       equipment: parsed.equipment && typeof parsed.equipment === 'object' ? parsed.equipment : {},
       delix: typeof parsed.delix === 'number' && Number.isFinite(parsed.delix) ? parsed.delix : 0,
       inventory: Array.isArray(parsed.inventory) ? parsed.inventory : [],
+      bestScores: parsed.bestScores && typeof parsed.bestScores === 'object' ? parsed.bestScores : {},
     }
   } catch {
     return null

@@ -181,6 +181,10 @@ export interface NetworkEventCallbacks {
   onPickupAccepted?: (data: { id: string; itemId: string }) => void
   onWalletUpdate?: (delix: number) => void
   onWalletReward?: (amount: number) => void
+  onWalletRewardFailed?: () => void
+  onShopPurchaseResult?: (data: { ok: boolean; itemId: string; reason?: string }) => void
+  onAccountSaved?: (ok: boolean, reason?: string) => void
+  onProfileUpdateFailed?: () => void
   onAccountProfile?: (profile: {
     id: string
     email: string
@@ -189,6 +193,7 @@ export interface NetworkEventCallbacks {
     equipment: Record<string, string>
     delix: number
     inventory: { itemId: string; quantity: number }[]
+    bestScores: Partial<Record<GameId, number>>
   }) => void
   onSessionReplaced?: () => void
   onTradeInvite?: (data: TradeInviteEvent) => void
@@ -204,6 +209,7 @@ export interface NetworkEventCallbacks {
   onPvpRespawn?: (data: PvpRespawnEvent) => void
   onPvpEliminated?: (data: PvpEliminatedEvent) => void
   onPvpWipe?: (data: PvpWipeEvent) => void
+  onPvpWipeFailed?: () => void
   onCoinPicked?: (data: CoinPickedEvent) => void
 }
 
@@ -747,6 +753,34 @@ export class MamaNetworkClient {
       }
     })
 
+    room.onMessage('wallet_reward_failed', () => {
+      if (gen !== this.generation || this.disposed) return
+      this.events.onWalletRewardFailed?.()
+    })
+
+    room.onMessage('shop_purchase_result', (payload: unknown) => {
+      if (gen !== this.generation || this.disposed || !payload || typeof payload !== 'object') return
+      const result = payload as { ok?: unknown; itemId?: unknown; reason?: unknown }
+      if (typeof result.ok !== 'boolean' || typeof result.itemId !== 'string') return
+      this.events.onShopPurchaseResult?.({
+        ok: result.ok,
+        itemId: result.itemId,
+        reason: typeof result.reason === 'string' ? result.reason : undefined,
+      })
+    })
+
+    room.onMessage('account_saved', (payload: unknown) => {
+      if (gen !== this.generation || this.disposed || !payload || typeof payload !== 'object') return
+      const result = payload as { ok?: unknown; reason?: unknown }
+      if (typeof result.ok !== 'boolean') return
+      this.events.onAccountSaved?.(result.ok, typeof result.reason === 'string' ? result.reason : undefined)
+    })
+
+    room.onMessage('profile_update_failed', () => {
+      if (gen !== this.generation || this.disposed) return
+      this.events.onProfileUpdateFailed?.()
+    })
+
     room.onMessage('account_profile', (payload: unknown) => {
       if (gen !== this.generation || this.disposed || !payload || typeof payload !== 'object') return
       const p = payload as {
@@ -757,8 +791,17 @@ export class MamaNetworkClient {
         equipment?: unknown
         delix?: unknown
         inventory?: unknown
+        bestScores?: unknown
       }
       if (typeof p.id !== 'string' || typeof p.email !== 'string') return
+      const rawScores = p.bestScores && typeof p.bestScores === 'object'
+        ? p.bestScores as Record<string, unknown>
+        : {}
+      const bestScores: Partial<Record<GameId, number>> = {}
+      for (const game of ['collecte', 'tir'] as const) {
+        const score = rawScores[game]
+        if (typeof score === 'number' && Number.isFinite(score) && score > 0) bestScores[game] = score
+      }
       this.events.onAccountProfile?.({
         id: p.id,
         email: p.email,
@@ -767,6 +810,7 @@ export class MamaNetworkClient {
         equipment: p.equipment && typeof p.equipment === 'object' ? (p.equipment as Record<string, string>) : {},
         delix: typeof p.delix === 'number' && Number.isFinite(p.delix) ? Math.floor(p.delix) : 0,
         inventory: Array.isArray(p.inventory) ? (p.inventory as { itemId: string; quantity: number }[]) : [],
+        bestScores,
       })
     })
 
@@ -855,6 +899,11 @@ export class MamaNetworkClient {
     room.onMessage('pvp_wipe', (payload: PvpWipeEvent) => {
       if (gen !== this.generation || this.disposed) return
       this.events.onPvpWipe?.(payload)
+    })
+
+    room.onMessage('pvp_wipe_failed', () => {
+      if (gen !== this.generation || this.disposed) return
+      this.events.onPvpWipeFailed?.()
     })
 
     room.onMessage('coin_picked', (payload: CoinPickedEvent) => {
@@ -949,6 +998,18 @@ export class MamaNetworkClient {
     this.room?.send('trade_cancel', { tradeId })
   }
 
+  buyShopItem(itemId: string): boolean {
+    if (!this.room || this.status !== 'connected' || this.currentScene !== 'shop') return false
+    this.room.send('shop_buy', { itemId })
+    return true
+  }
+
+  saveAccount(): boolean {
+    if (!this.room || this.status !== 'connected') return false
+    this.room.send('save_account')
+    return true
+  }
+
   sendPvpAttack(
     targetSessionId: string,
     weaponId: string,
@@ -976,14 +1037,12 @@ export class MamaNetworkClient {
     return true
   }
 
-  syncWallet(delix: number): void {
-    if (!this.room || this.status !== 'connected') return
-    if (!Number.isFinite(delix) || delix < 0) return
-    this.room.send('wallet_sync', { delix: Math.floor(delix) })
-  }
-
   awardDelix(amount: number): boolean {
-    if (!this.room || this.status !== 'connected' || this.currentScene !== 'terre') return false
+    if (
+      !this.room ||
+      this.status !== 'connected' ||
+      !['terre', 'collecte', 'tir'].includes(this.currentScene ?? '')
+    ) return false
     this.room.send('wallet_reward', { amount: Math.round(amount) })
     return true
   }

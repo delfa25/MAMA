@@ -16,6 +16,7 @@ export interface PlayerProfile {
   equipment: Record<string, string>
   delix: number
   inventory: { itemId: string; quantity: number }[]
+  bestScores: Partial<Record<ScoreGame, number>>
 }
 
 export interface AccountProfile extends PlayerProfile {
@@ -86,6 +87,13 @@ const INITIAL_SCHEMA = `
     value double precision NOT NULL,
     updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (game_id, nickname_key)
+  );
+  CREATE TABLE IF NOT EXISTS player_best_scores (
+    player_id uuid NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+    game_id text NOT NULL CHECK (game_id IN ('collecte', 'tir')),
+    value double precision NOT NULL,
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (player_id, game_id)
   );
 `
 
@@ -190,10 +198,55 @@ export async function loadPlayerProfile(id: string): Promise<PlayerProfile | nul
   const items = await pool.query<{ catalog_item_id: string; quantity: number }>(
     'SELECT catalog_item_id, quantity FROM inventory_items WHERE player_id = $1 ORDER BY catalog_item_id', [id],
   )
+  const bestScores = await loadPlayerBestScores(id)
   return {
     id: row.id, nickname: row.nickname, avatarId: row.avatar_id, equipment: row.equipment,
     delix: row.delix_balance,
     inventory: items.rows.map((item) => ({ itemId: item.catalog_item_id, quantity: item.quantity })),
+    bestScores,
+  }
+}
+
+async function loadPlayerBestScores(playerId: string): Promise<Partial<Record<ScoreGame, number>>> {
+  if (!pool) return {}
+  const result = await pool.query<{ game_id: ScoreGame; value: number }>(
+    'SELECT game_id, value FROM player_best_scores WHERE player_id = $1',
+    [playerId],
+  )
+  const scores: Partial<Record<ScoreGame, number>> = {}
+  for (const row of result.rows) scores[row.game_id] = row.value
+  return scores
+}
+
+export async function loadAccountById(id: string): Promise<AccountProfile | null> {
+  if (!pool) return null
+  const result = await pool.query<{
+    id: string
+    email: string
+    nickname: string
+    avatar_id: string
+    equipment: Record<string, string>
+    delix_balance: number
+  }>(
+    `SELECT id, email, nickname, avatar_id, equipment, delix_balance
+     FROM players WHERE id = $1 AND email IS NOT NULL`,
+    [id],
+  )
+  const row = result.rows[0]
+  if (!row) return null
+  const items = await pool.query<{ catalog_item_id: string; quantity: number }>(
+    'SELECT catalog_item_id, quantity FROM inventory_items WHERE player_id = $1 ORDER BY catalog_item_id',
+    [id],
+  )
+  return {
+    id: row.id,
+    email: row.email,
+    nickname: row.nickname,
+    avatarId: row.avatar_id,
+    equipment: row.equipment ?? {},
+    delix: row.delix_balance,
+    inventory: items.rows.map((item) => ({ itemId: item.catalog_item_id, quantity: item.quantity })),
+    bestScores: await loadPlayerBestScores(id),
   }
 }
 
@@ -252,6 +305,7 @@ export async function registerAccountRecord(
         equipment: {},
         delix: safeDelix,
         inventory: DEFAULT_OWNED_ITEMS.map((itemId) => ({ itemId, quantity: 1 })),
+        bestScores: {},
       },
       session: { token, expiresAt: expiresAt.toISOString() },
     }
@@ -288,6 +342,7 @@ export async function findAccountByEmail(email: string): Promise<StoredAccountWi
     equipment: row.equipment ?? {},
     delix: row.delix_balance,
     inventory: items.rows.map((item) => ({ itemId: item.catalog_item_id, quantity: item.quantity })),
+    bestScores: await loadPlayerBestScores(row.id),
   }
 }
 
@@ -333,6 +388,7 @@ export async function findAccountBySessionToken(token: string): Promise<AccountP
     equipment: row.equipment ?? {},
     delix: row.delix_balance,
     inventory: items.rows.map((item) => ({ itemId: item.catalog_item_id, quantity: item.quantity })),
+    bestScores: await loadPlayerBestScores(row.id),
   }
 }
 
@@ -345,11 +401,21 @@ export async function savePlayerAppearance(
   playerId: string, avatarId: string, equipment: Record<string, string>,
 ): Promise<void> {
   if (!pool) throw new Error('PostgreSQL non configuré')
-  const result = await pool.query(
-    'UPDATE players SET avatar_id = $2, equipment = $3::jsonb, last_seen_at = now() WHERE id = $1',
-    [playerId, avatarId, JSON.stringify(equipment)],
-  )
-  if (!result.rowCount) throw new Error('Profil absent')
+  const skinId = avatarId === 'mama_self' ? 'skin_mama_self' : `skin_${avatarId}`
+  const equippedIds = [skinId, ...Object.values(equipment).filter(Boolean)]
+  await transaction(async (client) => {
+    const owned = await client.query<{ catalog_item_id: string }>(
+      `SELECT catalog_item_id FROM inventory_items
+       WHERE player_id = $1 AND catalog_item_id = ANY($2::text[]) FOR UPDATE`,
+      [playerId, equippedIds],
+    )
+    if (owned.rowCount !== new Set(equippedIds).size) throw new Error('Article équipé non possédé')
+    const result = await client.query(
+      'UPDATE players SET avatar_id = $2, equipment = $3::jsonb, last_seen_at = now() WHERE id = $1',
+      [playerId, avatarId, JSON.stringify(equipment)],
+    )
+    if (!result.rowCount) throw new Error('Profil absent')
+  })
 }
 
 export async function savePlayerNickname(playerId: string, nickname: string): Promise<void> {
@@ -374,7 +440,28 @@ export async function changeWallet(playerId: string, amount: number, reason: str
   })
 }
 
-export async function resetVesperAccount(playerId: string, starterDelix: number): Promise<number> {
+export async function savePlayerBestScore(
+  playerId: string,
+  game: ScoreGame,
+  value: number,
+): Promise<void> {
+  if (!pool) throw new Error('PostgreSQL non configuré')
+  if (!Number.isFinite(value) || value <= 0) throw new Error('Score invalide')
+  await pool.query(
+    `INSERT INTO player_best_scores (player_id, game_id, value)
+     VALUES ($1, $2, $3)
+     ON CONFLICT (player_id, game_id) DO UPDATE SET
+       value = EXCLUDED.value, updated_at = now()
+     WHERE ($2 = 'collecte' AND EXCLUDED.value < player_best_scores.value)
+        OR ($2 = 'tir' AND EXCLUDED.value > player_best_scores.value)`,
+    [playerId, game, value],
+  )
+}
+
+export async function resetVesperAccount(
+  playerId: string,
+  starterDelix: number,
+): Promise<{ newBalance: number; droppedBalance: number }> {
   if (!Number.isSafeInteger(starterDelix) || starterDelix < 0) throw new Error('Montant invalide')
   return transaction(async (client) => {
     const current = await client.query<{ delix_balance: number }>(
@@ -398,13 +485,24 @@ export async function resetVesperAccount(playerId: string, starterDelix: number)
         [randomUUID(), playerId, delta, 'vesper_wipe'],
       )
     }
-    return starterDelix
+    return { newBalance: starterDelix, droppedBalance: current.rows[0].delix_balance }
   })
 }
 
 export async function purchaseItem(playerId: string, itemId: string, price: number): Promise<number> {
   if (!Number.isSafeInteger(price) || price < 0) throw new Error('Prix invalide')
   return transaction(async (client) => {
+    const player = await client.query<{ delix_balance: number }>(
+      'SELECT delix_balance FROM players WHERE id = $1 FOR UPDATE',
+      [playerId],
+    )
+    if (!player.rows[0]) throw new Error('Profil absent')
+    const existing = await client.query(
+      'SELECT 1 FROM inventory_items WHERE player_id = $1 AND catalog_item_id = $2',
+      [playerId, itemId],
+    )
+    if (existing.rowCount) return player.rows[0].delix_balance
+
     const result = await client.query<{ delix_balance: number }>(
       `UPDATE players SET delix_balance = delix_balance - $2
        WHERE id = $1 AND delix_balance >= $2 RETURNING delix_balance`, [playerId, price],
@@ -412,11 +510,162 @@ export async function purchaseItem(playerId: string, itemId: string, price: numb
     if (!result.rows[0]) throw new Error('Profil absent ou solde insuffisant')
     await client.query(
       `INSERT INTO inventory_items (player_id, catalog_item_id, quantity) VALUES ($1, $2, 1)
-       ON CONFLICT (player_id, catalog_item_id) DO UPDATE SET quantity = inventory_items.quantity + 1`,
+       ON CONFLICT (player_id, catalog_item_id) DO NOTHING`,
       [playerId, itemId],
     )
-    await client.query('INSERT INTO wallet_ledger (id, player_id, amount, reason) VALUES ($1, $2, $3, $4)',
-      [randomUUID(), playerId, -price, 'shop_buy'])
+    if (price > 0) {
+      await client.query('INSERT INTO wallet_ledger (id, player_id, amount, reason) VALUES ($1, $2, $3, $4)',
+        [randomUUID(), playerId, -price, 'shop_buy'])
+    }
     return result.rows[0].delix_balance
+  })
+}
+
+export async function removePlayerItem(playerId: string, itemId: string): Promise<boolean> {
+  if (!pool) throw new Error('PostgreSQL non configuré')
+  return transaction(async (client) => {
+    const result = await client.query<{ quantity: number }>(
+      'SELECT quantity FROM inventory_items WHERE player_id = $1 AND catalog_item_id = $2 FOR UPDATE',
+      [playerId, itemId],
+    )
+    const quantity = result.rows[0]?.quantity
+    if (!quantity) return false
+    if (quantity > 1) {
+      await client.query(
+        'UPDATE inventory_items SET quantity = quantity - 1 WHERE player_id = $1 AND catalog_item_id = $2',
+        [playerId, itemId],
+      )
+    } else {
+      await client.query(
+        'DELETE FROM inventory_items WHERE player_id = $1 AND catalog_item_id = $2',
+        [playerId, itemId],
+      )
+      await clearEquippedItem(client, playerId, itemId)
+    }
+    return true
+  })
+}
+
+async function clearEquippedItem(client: PoolClient, playerId: string, itemId: string): Promise<void> {
+  if (itemId.startsWith('skin_')) {
+    await client.query(
+      `UPDATE players SET avatar_id = CASE WHEN avatar_id = $2 THEN 'elf_male' ELSE avatar_id END
+       WHERE id = $1`,
+      [playerId, itemId.slice('skin_'.length)],
+    )
+    return
+  }
+  await client.query(
+    `UPDATE players SET equipment =
+       equipment
+         - CASE WHEN equipment->>'outfitId' = $2 THEN 'outfitId' ELSE '' END
+         - CASE WHEN equipment->>'weaponId' = $2 THEN 'weaponId' ELSE '' END
+         - CASE WHEN equipment->>'accessoryId' = $2 THEN 'accessoryId' ELSE '' END
+     WHERE id = $1`,
+    [playerId, itemId],
+  )
+}
+
+export async function addPlayerItem(playerId: string, itemId: string): Promise<boolean> {
+  if (!pool) throw new Error('PostgreSQL non configuré')
+  const result = await pool.query(
+    `INSERT INTO inventory_items (player_id, catalog_item_id, quantity)
+     SELECT id, $2, 1 FROM players WHERE id = $1
+     ON CONFLICT (player_id, catalog_item_id)
+     DO UPDATE SET quantity = inventory_items.quantity + 1`,
+    [playerId, itemId],
+  )
+  return Boolean(result.rowCount)
+}
+
+export async function settlePlayerTrade(
+  playerAId: string,
+  playerBId: string,
+  itemsA: string[],
+  delixA: number,
+  itemsB: string[],
+  delixB: number,
+): Promise<{ balanceA: number; balanceB: number }> {
+  if (playerAId === playerBId) throw new Error('Échange invalide')
+  for (const value of [delixA, delixB]) {
+    if (!Number.isSafeInteger(value) || value < 0) throw new Error('Montant de Delix invalide')
+  }
+  return transaction(async (client) => {
+    const ids = [playerAId, playerBId].sort()
+    const players = await client.query<{ id: string; delix_balance: number }>(
+      'SELECT id, delix_balance FROM players WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE',
+      [ids],
+    )
+    if (players.rowCount !== 2) throw new Error('Profil absent')
+    const balances = new Map(players.rows.map((row) => [row.id, row.delix_balance]))
+    if ((balances.get(playerAId) ?? 0) < delixA || (balances.get(playerBId) ?? 0) < delixB) {
+      throw new Error('Solde insuffisant')
+    }
+
+    for (const [playerId, items] of [[playerAId, itemsA], [playerBId, itemsB]] as const) {
+      const uniqueItems = [...new Set(items)]
+      if (uniqueItems.length !== items.length) throw new Error('Article proposé plusieurs fois')
+      if (uniqueItems.length === 0) continue
+      const owned = await client.query<{ catalog_item_id: string; quantity: number }>(
+        `SELECT catalog_item_id, quantity FROM inventory_items
+         WHERE player_id = $1 AND catalog_item_id = ANY($2::text[]) FOR UPDATE`,
+        [playerId, uniqueItems],
+      )
+      if (owned.rowCount !== uniqueItems.length) throw new Error('Article non possédé')
+      if (owned.rows.some((row) => row.quantity < 1)) throw new Error('Article non possédé')
+    }
+
+    const effectiveItemsA = itemsA.filter((itemId) => !itemsB.includes(itemId))
+    const effectiveItemsB = itemsB.filter((itemId) => !itemsA.includes(itemId))
+    const balanceA = (balances.get(playerAId) ?? 0) - delixA + delixB
+    const balanceB = (balances.get(playerBId) ?? 0) - delixB + delixA
+    await client.query('UPDATE players SET delix_balance = $2 WHERE id = $1', [playerAId, balanceA])
+    await client.query('UPDATE players SET delix_balance = $2 WHERE id = $1', [playerBId, balanceB])
+
+    for (const [fromId, toId, items, delix] of [
+      [playerAId, playerBId, effectiveItemsA, delixA],
+      [playerBId, playerAId, effectiveItemsB, delixB],
+    ] as const) {
+      for (const itemId of items) {
+        const owned = await client.query<{ quantity: number }>(
+          'SELECT quantity FROM inventory_items WHERE player_id = $1 AND catalog_item_id = $2 FOR UPDATE',
+          [fromId, itemId],
+        )
+        if (!owned.rows[0]) throw new Error('Article non possédé')
+        if (owned.rows[0].quantity > 1) {
+          await client.query(
+            'UPDATE inventory_items SET quantity = quantity - 1 WHERE player_id = $1 AND catalog_item_id = $2',
+            [fromId, itemId],
+          )
+        } else {
+          await client.query(
+            'DELETE FROM inventory_items WHERE player_id = $1 AND catalog_item_id = $2',
+            [fromId, itemId],
+          )
+          await clearEquippedItem(client, fromId, itemId)
+        }
+        await client.query(
+          `INSERT INTO inventory_items (player_id, catalog_item_id, quantity) VALUES ($1, $2, 1)
+           ON CONFLICT (player_id, catalog_item_id)
+           DO UPDATE SET quantity = inventory_items.quantity + 1`,
+          [toId, itemId],
+        )
+      }
+      if (delix > 0) {
+        await client.query(
+          'INSERT INTO wallet_ledger (id, player_id, amount, reason) VALUES ($1, $2, $3, $4)',
+          [randomUUID(), fromId, -delix, 'trade'],
+        )
+      }
+    }
+    for (const [playerId, amount] of [[playerAId, delixB], [playerBId, delixA]] as const) {
+      if (amount > 0) {
+        await client.query(
+          'INSERT INTO wallet_ledger (id, player_id, amount, reason) VALUES ($1, $2, $3, $4)',
+          [randomUUID(), playerId, amount, 'trade'],
+        )
+      }
+    }
+    return { balanceA, balanceB }
   })
 }
