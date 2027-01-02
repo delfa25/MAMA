@@ -55,6 +55,11 @@ test('cycle inscription -> connexion -> session -> déconnexion (mode mémoire)'
   assert.equal(resolved.id, reg.account.id)
   assert.equal('passwordHash' in resolved, false)
 
+  const updatedBalance = await auth.grantAccountDelix(reg.account.id, 75, 'minigame_reward')
+  assert.equal(updatedBalance, 175)
+  assert.equal((await auth.resolveSessionFromToken(login.token)).delix, 175)
+  await assert.rejects(() => auth.grantAccountDelix(reg.account.id, 0, 'minigame_reward'))
+
   // Révocation au logout
   await auth.revokeSession(login.token)
   assert.equal(await auth.resolveSessionFromToken(login.token), null)

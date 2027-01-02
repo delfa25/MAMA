@@ -176,6 +176,7 @@ export interface NetworkEventCallbacks {
   onDropRejected?: (data: { itemId: string; reason: string }) => void
   onPickupAccepted?: (data: { id: string; itemId: string }) => void
   onWalletUpdate?: (delix: number) => void
+  onWalletReward?: (amount: number) => void
   onAccountProfile?: (profile: {
     id: string
     email: string
@@ -732,6 +733,14 @@ export class MamaNetworkClient {
       }
     })
 
+    room.onMessage('wallet_rewarded', (payload: unknown) => {
+      if (gen !== this.generation || this.disposed || !payload || typeof payload !== 'object') return
+      const amount = (payload as { amount?: unknown }).amount
+      if (typeof amount === 'number' && Number.isSafeInteger(amount) && amount > 0) {
+        this.events.onWalletReward?.(amount)
+      }
+    })
+
     room.onMessage('account_profile', (payload: unknown) => {
       if (gen !== this.generation || this.disposed || !payload || typeof payload !== 'object') return
       const p = payload as {
@@ -938,6 +947,12 @@ export class MamaNetworkClient {
     if (!this.room || this.status !== 'connected') return
     if (!Number.isFinite(delix) || delix < 0) return
     this.room.send('wallet_sync', { delix: Math.floor(delix) })
+  }
+
+  awardDelix(amount: number): boolean {
+    if (!this.room || this.status !== 'connected' || this.currentScene !== 'terre') return false
+    this.room.send('wallet_reward', { amount: Math.round(amount) })
+    return true
   }
 
   // Envoi throttlé (~15 Hz) pour position/rotation, et immédiat dès que anim ou seatId change

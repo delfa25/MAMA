@@ -2,6 +2,7 @@ import { Room, type Client } from '@colyseus/core'
 import { DroppedCoinState, DroppedItemState, MamaState, PlayerState } from '../schema/MamaState.js'
 import { loadLeaderboards, saveBestScore, type AccountProfile } from '../persistence/database.js'
 import {
+  grantAccountDelix,
   persistAccountAppearance,
   persistAccountNickname,
   resolveSessionFromToken,
@@ -67,6 +68,10 @@ interface WalletSyncPayload {
   delix?: unknown
 }
 
+interface WalletRewardPayload {
+  amount?: unknown
+}
+
 interface PvpAttackPayload {
   targetSessionId?: unknown
   weaponId?: unknown
@@ -124,6 +129,8 @@ interface LeaderboardState {
 const WORLD_BOUNDS = 120
 const LEADERBOARD_LIMIT = 5
 const SCORE_COOLDOWN_MS = 2500
+const MINIGAME_REWARD_COOLDOWN_MS = 5000
+const MAX_MINIGAME_REWARD = 250
 const CHAT_MAX_LENGTH = 140
 const CHAT_HISTORY_LIMIT = 20
 const CHAT_COOLDOWN_MS = 600
@@ -379,6 +386,7 @@ export class MamaRoom extends Room<MamaState> {
   private chatHistory: ChatMessage[] = []
   private lastChatAt = new Map<string, number>()
   private lastScoreAt = new Map<string, number>()
+  private lastRewardAt = new Map<string, number>()
   private lastAttackAt = new Map<string, number>()
   private spawnShieldUntil = new Map<string, number>()
   private sessionDelix = new Map<string, number>()
@@ -595,6 +603,29 @@ export class MamaRoom extends Room<MamaState> {
       if (typeof payload.delix !== 'number' || !Number.isFinite(payload.delix)) return
       const clean = Math.max(0, Math.min(1_000_000, Math.floor(payload.delix)))
       this.sessionDelix.set(client.sessionId, clean)
+    })
+
+    this.onMessage('wallet_reward', (client: Client, payload: WalletRewardPayload) => {
+      if (this.roomName !== 'terre' || !payload || typeof payload !== 'object') return
+      const amount = payload.amount
+      if (typeof amount !== 'number' || !Number.isSafeInteger(amount) ||
+          amount < 1 || amount > MAX_MINIGAME_REWARD) return
+
+      const accountId = this.sessionAccounts.get(client.sessionId)
+      if (!accountId) return
+      const now = Date.now()
+      const lastReward = this.lastRewardAt.get(client.sessionId) ?? 0
+      if (now - lastReward < MINIGAME_REWARD_COOLDOWN_MS) return
+      this.lastRewardAt.set(client.sessionId, now)
+
+      void grantAccountDelix(accountId, amount, 'minigame_reward').then((delix) => {
+        if (!this.state.players.has(client.sessionId)) return
+        this.sessionDelix.set(client.sessionId, delix)
+        client.send('wallet_update', { delix })
+        client.send('wallet_rewarded', { amount })
+      }).catch((error: unknown) => {
+        console.error('[economy] Récompense mini-jeu impossible', error)
+      })
     })
 
     // Combat PvP strictement actif sur la planète de guerre Vesper
@@ -955,6 +986,7 @@ export class MamaRoom extends Room<MamaState> {
     this.state.players.delete(client.sessionId)
     this.lastChatAt.delete(client.sessionId)
     this.lastScoreAt.delete(client.sessionId)
+    this.lastRewardAt.delete(client.sessionId)
     this.lastAttackAt.delete(client.sessionId)
     this.spawnShieldUntil.delete(client.sessionId)
     this.sessionDelix.delete(client.sessionId)

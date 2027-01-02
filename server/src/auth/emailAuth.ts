@@ -7,6 +7,7 @@ import {
 } from 'node:crypto'
 import express, { type Request, type Response, type Router } from 'express'
 import {
+  changeWallet,
   createSessionRecord,
   findAccountByEmail,
   findAccountBySessionToken,
@@ -348,6 +349,19 @@ export async function persistAccountNickname(playerId: string, nickname: string)
   if (mem) {
     mem.nickname = nickname
   }
+}
+
+export async function grantAccountDelix(playerId: string, amount: number, reason: string): Promise<number> {
+  if (!Number.isSafeInteger(amount) || amount <= 0) {
+    throw new Error('Montant de Delix invalide')
+  }
+  if (isPersistenceActive()) {
+    return changeWallet(playerId, amount, reason)
+  }
+  const account = memoryAccountsById.get(playerId)
+  if (!account) throw new Error('Profil absent')
+  account.delix += amount
+  return account.delix
 }
 
 export function createAuthRouter(): Router {

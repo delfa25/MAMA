@@ -32,14 +32,17 @@ Un **compte MAMA est obligatoire** pour entrer dans l’univers et rejoindre une
 
 ## État de l’intégration économique
 
-Les classements et l’authentification e-mail (avec création de compte, session, pseudo et apparence) sont branchés sur PostgreSQL. Les achats en boutique, récompenses de planètes/mini-jeux et échanges P2P utilisent encore le cache client et seront reliés aux transactions serveur (`changeWallet`, `purchaseItem`) lors de l’étape suivante.
+Les classements, l’authentification e-mail et les récompenses Delix des mini-jeux sont branchés sur PostgreSQL lorsqu’il est configuré. Sans `DATABASE_URL`, les comptes et les soldes restent en mémoire sur le serveur et ne survivent pas à son redémarrage. Les achats en boutique et les échanges P2P utilisent encore le cache client.
 
 ## Render
 
-1. Créer une instance PostgreSQL et récupérer son URL de connexion dans Render.
-2. Ouvrir **mama-server → Environment**.
-3. Ajouter `DATABASE_URL` avec cette URL, puis enregistrer et redéployer le serveur.
-4. Vérifier dans les logs que `PostgreSQL actif (auth persistante)` apparaît.
+1. Dans Render, créer une base **PostgreSQL** dans la même région que `mama-server`.
+2. Ouvrir la page de cette base et copier son **Internal Database URL**.
+3. Ouvrir **mama-server → Environment**, puis ajouter `DATABASE_URL` avec cette URL. Ne pas ajouter cette variable à `mama-web`.
+4. Enregistrer et redéployer `mama-server`.
+5. Ouvrir `https://<adresse-de-mama-server>/health` : la réponse doit contenir `"persistent": true`. Les logs doivent aussi afficher `PostgreSQL actif (auth persistante)`.
+
+Les comptes et soldes créés avant la configuration de PostgreSQL, en mode mémoire, ne sont pas migrés automatiquement vers la base.
 
 ## Tests
 

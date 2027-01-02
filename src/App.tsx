@@ -461,6 +461,7 @@ export default function App() {
   const handleAwardDelix = useCallback(
     (amount: number) => {
       if (amount <= 0) return
+      if (networkClientRef.current?.awardDelix(amount)) return
       setEconomy((prev) => addDelix(prev, amount))
       showToast(`+${amount} Delix`)
     },
@@ -518,6 +519,9 @@ export default function App() {
             return next
           })
           setAccount((prev) => (prev ? { ...prev, delix } : prev))
+        },
+        onWalletReward: (amount) => {
+          showToast(`+${amount} Delix`)
         },
         onAccountProfile: (profile) => {
           setAccount(profile)
@@ -722,13 +726,6 @@ export default function App() {
         saveEconomyState(next)
         return next
       })
-      const player = playerRef.current
-      void networkClientRef.current?.switchRoom(
-        activeSceneRef.current,
-        player ? player.position.x : 0,
-        player ? player.position.z : activeSceneRef.current === 'hub' ? 12.2 : -3.2,
-        player ? player.rotation.y : activeSceneRef.current === 'hub' ? Math.PI : 0,
-      )
       showToast(`Connecté : ${result.account.nickname}`)
     },
     [showToast],
@@ -751,16 +748,17 @@ export default function App() {
   }, [authToken, showToast])
 
   // Change de room Colyseus uniquement quand le joueur est authentifié
+  const accountId = account?.id
   useEffect(() => {
     const client = networkClientRef.current
-    if (!client || !account || !authToken) return
+    if (!client || !accountId || !authToken) return
     client.setAuthToken(authToken)
     const player = playerRef.current
     const x = player ? player.position.x : 0
     const z = player ? player.position.z : activeScene === 'hub' ? 12.2 : -3.2
     const rotY = player ? player.rotation.y : activeScene === 'hub' ? Math.PI : 0
     void client.switchRoom(activeScene, x, z, rotY)
-  }, [account, activeScene, authToken])
+  }, [accountId, activeScene, authToken])
 
   const handleMoveSample = useCallback(
     (x: number, z: number, rotY: number, anim: AvatarAnim, seatId = '', jumpY = 0) => {
