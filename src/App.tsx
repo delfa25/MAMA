@@ -159,6 +159,7 @@ export default function App() {
   const [isAccountOpen, setIsAccountOpen] = useState(false)
   const [authToken, setAuthToken] = useState<string | null>(() => loadStoredAuthToken())
   const [account, setAccount] = useState<AccountProfile | null>(() => loadStoredAccount())
+  const [isAuthChecking, setIsAuthChecking] = useState<boolean>(() => Boolean(loadStoredAuthToken()))
   const [isAuthPersistent, setIsAuthPersistent] = useState<boolean | null>(null)
   const [isChatFocused, setIsChatFocused] = useState(false)
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([])
@@ -487,7 +488,7 @@ export default function App() {
     }
   }, [handleChatHistory, handleChatMessage, showToast, syncProfile])
 
-  // Vérifie la session sauvegardée au démarrage (mode invité transparent si absent/hors ligne)
+  // Vérifie la session sauvegardée au démarrage (compte obligatoire pour entrer)
   useEffect(() => {
     const token = loadStoredAuthToken()
     if (!token) return
@@ -512,6 +513,7 @@ export default function App() {
         setIsAuthPersistent(null)
         networkClientRef.current?.setAuthToken(null)
       }
+      setIsAuthChecking(false)
     })
     return () => {
       active = false
@@ -559,20 +561,26 @@ export default function App() {
     setAuthToken(null)
     setAccount(null)
     setIsAuthPersistent(null)
+    setIsAccountOpen(false)
+    setIsBagOpen(false)
+    setIsTutorialOpen(false)
+    setIsLeaderboardOpen(false)
     networkClientRef.current?.setAuthToken(null)
-    showToast('Déconnecté (mode invité)')
+    networkClientRef.current?.dispose()
+    showToast('Déconnecté')
   }, [authToken, showToast])
 
-  // Change de room Colyseus à chaque changement de scène (hub <-> collecte <-> tir <-> shop)
+  // Change de room Colyseus uniquement quand le joueur est authentifié
   useEffect(() => {
     const client = networkClientRef.current
-    if (!client) return
+    if (!client || !account || !authToken) return
+    client.setAuthToken(authToken)
     const player = playerRef.current
     const x = player ? player.position.x : 0
-    const z = player ? player.position.z : activeScene === 'hub' ? 2 : -3.2
+    const z = player ? player.position.z : activeScene === 'hub' ? 12.2 : -3.2
     const rotY = player ? player.rotation.y : activeScene === 'hub' ? Math.PI : 0
     void client.switchRoom(activeScene, x, z, rotY)
-  }, [activeScene])
+  }, [account, activeScene, authToken])
 
   const handleMoveSample = useCallback(
     (x: number, z: number, rotY: number, anim: AvatarAnim, seatId = '') => {
@@ -815,6 +823,27 @@ export default function App() {
 
   // Priorité fiche Boutique : survol souris > article sélectionné (clic) > article à proximité
   const inspectedShopItemId = shopHoveredId ?? shopSelectedId ?? shopNearbyId
+
+  const isAuthenticated = account !== null && authToken !== null
+
+  if (!isAuthenticated) {
+    return (
+      <div className="mama-game" style={{ width: '100vw', height: '100vh', position: 'fixed', inset: 0, background: '#0b0e14' }}>
+        <AuthModal
+          isOpen
+          required
+          isChecking={isAuthChecking}
+          account={null}
+          isPersistent={isAuthPersistent}
+          defaultNickname={nickname}
+          currentAvatarId={activeAvatarId}
+          onClose={() => undefined}
+          onAuthenticated={handleAuthenticated}
+          onLogout={handleLogout}
+        />
+      </div>
+    )
+  }
 
   return (
     <div className="mama-game" style={{ width: '100vw', height: '100vh', position: 'fixed', inset: 0 }}>

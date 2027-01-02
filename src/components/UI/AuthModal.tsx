@@ -8,6 +8,8 @@ import {
 
 export interface AuthModalProps {
   isOpen: boolean
+  required?: boolean
+  isChecking?: boolean
   account: AccountProfile | null
   isPersistent: boolean | null
   defaultNickname: string
@@ -19,9 +21,11 @@ export interface AuthModalProps {
 
 type AuthMode = 'login' | 'register'
 
-// Modale légère de connexion / inscription par e-mail (n'empêche jamais le mode solo invité)
+// Écran / modale d'authentification obligatoire par e-mail (aucun accès invité)
 export function AuthModal({
   isOpen,
+  required = false,
+  isChecking = false,
   account,
   isPersistent,
   defaultNickname,
@@ -37,8 +41,10 @@ export function AuthModal({
   const [error, setError] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
 
+  const locked = required && !account
+
   useEffect(() => {
-    if (!isOpen) return
+    if (!isOpen || locked) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault()
@@ -47,7 +53,7 @@ export function AuthModal({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [isOpen, onClose])
+  }, [isOpen, locked, onClose])
 
   if (!isOpen) return null
 
@@ -85,16 +91,16 @@ export function AuthModal({
       role="dialog"
       aria-modal="true"
       aria-label="Compte MAMA"
-      onClick={onClose}
+      onClick={locked ? undefined : onClose}
       style={{
         position: 'fixed',
         inset: 0,
-        background: 'rgba(11, 14, 20, 0.68)',
+        background: locked ? '#0b0e14' : 'rgba(11, 14, 20, 0.68)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
         padding: '16px',
-        zIndex: 34,
+        zIndex: 40,
         fontFamily: 'system-ui, sans-serif',
       }}
     >
@@ -114,26 +120,34 @@ export function AuthModal({
         }}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <h2 style={{ margin: 0, fontSize: '18px', color: '#00f0ff' }}>Compte MAMA</h2>
-          <button
-            type="button"
-            aria-label="Fermer"
-            onClick={onClose}
-            style={{
-              background: 'transparent',
-              border: 'none',
-              color: '#94a3b8',
-              fontSize: '20px',
-              lineHeight: 1,
-              cursor: 'pointer',
-              padding: '2px 6px',
-            }}
-          >
-            ×
-          </button>
+          <h2 style={{ margin: 0, fontSize: '18px', color: '#00f0ff' }}>
+            {locked ? 'Bienvenue sur MAMA' : 'Compte MAMA'}
+          </h2>
+          {!locked && (
+            <button
+              type="button"
+              aria-label="Fermer"
+              onClick={onClose}
+              style={{
+                background: 'transparent',
+                border: 'none',
+                color: '#94a3b8',
+                fontSize: '20px',
+                lineHeight: 1,
+                cursor: 'pointer',
+                padding: '2px 6px',
+              }}
+            >
+              ×
+            </button>
+          )}
         </div>
 
-        {account ? (
+        {isChecking ? (
+          <div style={{ padding: '18px 4px', textAlign: 'center', fontSize: '13px', color: '#cbd5e1' }}>
+            Vérification du compte en cours…
+          </div>
+        ) : account ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', fontSize: '13px' }}>
             <div
               style={{
@@ -325,7 +339,7 @@ export function AuthModal({
             </form>
 
             <div style={{ fontSize: '11px', color: '#94a3b8', lineHeight: 1.4 }}>
-              Optionnel : tu peux jouer librement en invité. Un compte e-mail sauvegarde ton profil et ton solde Delix côté serveur.
+              Un compte MAMA est obligatoire pour entrer dans l’univers et sauvegarder ton profil et ton solde Delix.
             </div>
           </>
         )}

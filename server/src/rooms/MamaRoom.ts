@@ -1,6 +1,6 @@
 import { Room, type Client } from '@colyseus/core'
 import { DroppedItemState, MamaState, PlayerState } from '../schema/MamaState.js'
-import { loadLeaderboards, saveBestScore } from '../persistence/database.js'
+import { loadLeaderboards, saveBestScore, type AccountProfile } from '../persistence/database.js'
 import {
   persistAccountAppearance,
   persistAccountNickname,
@@ -631,32 +631,43 @@ export class MamaRoom extends Room<MamaState> {
     })
   }
 
-  async onJoin(client: Client, options: JoinOptions = {}): Promise<void> {
+  async onAuth(_client: Client, options: JoinOptions = {}): Promise<AccountProfile> {
+    const account = await resolveSessionFromToken(options.authToken)
+    if (!account) {
+      throw new Error('AUTH_REQUIRED')
+    }
+    return account
+  }
+
+  onJoin(client: Client, options: JoinOptions = {}, auth?: AccountProfile): void {
+    const account = auth
+    if (!account) {
+      client.leave(4001)
+      return
+    }
+
     const player = new PlayerState()
     const defaultColor = PALETTE[this.clients.length % PALETTE.length]
     const defaultName = `Voyageur-${client.sessionId.slice(0, 3)}`
 
-    const account = await resolveSessionFromToken(options.authToken)
-    if (account) {
-      const prev = activeAccountSessions.get(account.id)
-      if (prev && prev.sessionId !== client.sessionId) {
-        try {
-          prev.client.send('session_replaced', { reason: 'new_login' })
-          prev.client.leave(4001)
-        } catch {
-          // Déjà fermé
-        }
+    const prev = activeAccountSessions.get(account.id)
+    if (prev && prev.sessionId !== client.sessionId) {
+      try {
+        prev.client.send('session_replaced', { reason: 'new_login' })
+        prev.client.leave(4001)
+      } catch {
+        // Déjà fermé
       }
-      activeAccountSessions.set(account.id, { sessionId: client.sessionId, client })
-      this.sessionAccounts.set(client.sessionId, account.id)
     }
+    activeAccountSessions.set(account.id, { sessionId: client.sessionId, client })
+    this.sessionAccounts.set(client.sessionId, account.id)
 
-    player.nickname = sanitizeNickname(account?.nickname ?? options.nickname, defaultName)
+    player.nickname = sanitizeNickname(account.nickname ?? options.nickname, defaultName)
     player.color = sanitizeColor(options.color, defaultColor)
-    player.avatarId = sanitizeAvatarId(account?.avatarId ?? options.avatarId)
-    player.outfitId = sanitizeAllowed(account?.equipment?.outfitId ?? options.outfitId, ALLOWED_OUTFITS)
-    player.weaponId = sanitizeAllowed(account?.equipment?.weaponId ?? options.weaponId, ALLOWED_WEAPONS)
-    player.accessoryId = sanitizeAllowed(account?.equipment?.accessoryId ?? options.accessoryId, ALLOWED_ACCESSORIES)
+    player.avatarId = sanitizeAvatarId(account.avatarId ?? options.avatarId)
+    player.outfitId = sanitizeAllowed(account.equipment?.outfitId ?? options.outfitId, ALLOWED_OUTFITS)
+    player.weaponId = sanitizeAllowed(account.equipment?.weaponId ?? options.weaponId, ALLOWED_WEAPONS)
+    player.accessoryId = sanitizeAllowed(account.equipment?.accessoryId ?? options.accessoryId, ALLOWED_ACCESSORIES)
     player.x = clampFinite(options.x, -WORLD_BOUNDS, WORLD_BOUNDS, 0)
     player.z = clampFinite(options.z, -WORLD_BOUNDS, WORLD_BOUNDS, 2)
     if (typeof options.rotY === 'number' && Number.isFinite(options.rotY)) {
@@ -665,13 +676,11 @@ export class MamaRoom extends Room<MamaState> {
     player.anim = sanitizeAnim(options.anim)
 
     this.state.players.set(client.sessionId, player)
-    // Envoi ponctuel du Top 5, historique chat et (si connecté) solde Delix STRICTEMENT PRIVÉ
+    // Envoi ponctuel du Top 5, historique chat et solde Delix STRICTEMENT PRIVÉ
     client.send('leaderboard', sharedLeaderboards)
     client.send('chatHistory', this.chatHistory)
-    if (account) {
-      client.send('wallet_update', { delix: account.delix })
-      client.send('account_profile', account)
-    }
+    client.send('wallet_update', { delix: account.delix })
+    client.send('account_profile', account)
   }
 
   onLeave(client: Client): void {

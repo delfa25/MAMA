@@ -24,11 +24,11 @@ Les tables sont créées et migrées au démarrage si elles sont absentes.
 | `/auth/me` | `GET` | Retourne le profil authentifié (`Authorization: Bearer <token>`) |
 | `/auth/logout` | `POST` | Révoque le jeton de session côté serveur |
 
-Le mode **invité / solo** reste entièrement jouable sans compte. Lorsqu’un joueur est connecté, Colyseus :
-- transmet le jeton `authToken` au `joinOrCreate`,
-- applique le **verrouillage anti-double session** (déconnecte proprement un ancien onglet du même compte),
-- envoie le solde `Delix` uniquement au socket privé du joueur (`wallet_update`),
-- sauvegarde automatiquement le pseudo et l’apparence équipée.
+Un **compte MAMA est obligatoire** pour entrer dans l’univers et rejoindre une room Colyseus. Lorsqu’un joueur est connecté :
+- `onAuth` vérifie obligatoirement le jeton `authToken` avant d’autoriser la connexion (`AUTH_REQUIRED` sinon),
+- le verrouillage anti-double session déconnecte proprement un ancien onglet du même compte,
+- le solde `Delix` est envoyé uniquement au socket privé du joueur (`wallet_update`),
+- le pseudo et l’apparence équipée sont sauvegardés automatiquement.
 
 ## État de l’intégration économique
 
