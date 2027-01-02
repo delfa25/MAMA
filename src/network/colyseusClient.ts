@@ -265,11 +265,16 @@ function normalizeAnim(value: unknown): AvatarAnim {
 export function getColyseusUrl(): string {
   const configured = import.meta.env.VITE_COLYSEUS_URL
   if (typeof configured === 'string' && configured.trim().length > 0) {
-    return configured.trim()
+    const endpoint = configured.trim().replace(/\/+$/, '')
+    if (endpoint.startsWith('https://')) return `wss://${endpoint.slice(8)}`
+    if (endpoint.startsWith('http://')) return `ws://${endpoint.slice(7)}`
+    return endpoint
   }
   if (typeof window !== 'undefined' && window.location.hostname) {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-    return `${protocol}//${window.location.hostname}:2567`
+    return window.location.protocol === 'https:'
+      ? `${protocol}//${window.location.hostname}`
+      : `${protocol}//${window.location.hostname}:2567`
   }
   return DEFAULT_ENDPOINT
 }
@@ -550,13 +555,18 @@ export class MamaNetworkClient {
       this.status = 'connected'
       this.bindRoom(joined, gen)
       this.emitSnapshot()
-    } catch {
+    } catch (error) {
       if (gen !== this.generation || this.disposed) return
       this.room = null
       this.status = 'offline'
       this.remotePlayers.clear()
       this.droppedItems.clear()
       this.emitSnapshot()
+      console.warn('[MAMA] Connexion Colyseus impossible:', {
+        endpoint: getColyseusUrl(),
+        scene,
+        error: error instanceof Error ? error.message : String(error),
+      })
       this.scheduleRetry()
     }
   }
