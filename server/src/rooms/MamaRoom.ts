@@ -162,6 +162,7 @@ const VESPER_RESPAWN_POINTS: ReadonlyArray<readonly [number, number]> = [
 ]
 
 const PVP_WEAPON_STATS: Record<string, { damage: number; range: number; cooldownMs: number }> = {
+  pistol_standard: { damage: 22, range: 64, cooldownMs: 260 },
   weapon_tactical_pistol: { damage: 30, range: 74, cooldownMs: 180 },
   weapon_precision_crossbow: { damage: 52, range: 98, cooldownMs: 360 },
   knife_standard: { damage: 40, range: 4.5, cooldownMs: 340 },
@@ -698,7 +699,8 @@ export class MamaRoom extends Room<MamaState> {
       const dz = victim.z - attacker.z
       const maxRange = (heavy ? weapon.range * 0.88 : weapon.range) + 2.5
       if (dx * dx + dz * dz > maxRange * maxRange) return
-      const isRanged = payload.weaponId === 'weapon_tactical_pistol' ||
+      const isRanged = payload.weaponId === 'pistol_standard' ||
+        payload.weaponId === 'weapon_tactical_pistol' ||
         payload.weaponId === 'weapon_precision_crossbow'
       if (isRanged) {
         if (typeof payload.aimYaw !== 'number' || !Number.isFinite(payload.aimYaw)) return

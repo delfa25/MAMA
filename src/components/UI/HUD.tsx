@@ -32,6 +32,7 @@ export interface HUDProps {
   nickname: string
   connectionStatus: ConnectionStatus
   playerCount: number
+  isVesperActive?: boolean
   onChangeNickname: (nextNickname: string) => void
   onTriggerEmote: (emote: EmoteId) => void
   onToggleSprint: () => void
@@ -184,10 +185,13 @@ function TouchActionButton({
         event.currentTarget.blur()
       }}
       style={{
-        minWidth: 58,
-        minHeight: 40,
-        padding: '7px 8px',
-        borderRadius: '9px',
+        width: 52,
+        height: 52,
+        padding: 0,
+        borderRadius: '50%',
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
         border: `1px solid ${active ? 'rgba(0, 240, 255, 0.85)' : 'rgba(148, 163, 184, 0.4)'}`,
         background: active ? 'rgba(0, 240, 255, 0.2)' : 'rgba(11, 14, 20, 0.82)',
         color: disabled ? '#64748b' : active ? '#00f0ff' : '#e2e8f0',
@@ -221,6 +225,7 @@ export function HUD({
   nickname,
   connectionStatus,
   playerCount,
+  isVesperActive = false,
   onChangeNickname,
   onTriggerEmote,
   onToggleSprint,
@@ -669,7 +674,7 @@ export function HUD({
           className="hud-actions"
           style={{
             position: 'absolute',
-            bottom: 24,
+            bottom: isMobile && isVesperActive ? 148 : 24,
             right: 20,
             display: 'flex',
             alignItems: 'center',
@@ -898,8 +903,9 @@ export function HUD({
               <div>
                 <strong style={{ color: '#f97316' }}>Vesper · Zone de Guerre (PvP) :</strong>{' '}
                 immense champ de bataille vallonné : vise au réticule et clique pour tirer/attaquer,
-                même en mouvement ; <em>1</em> Pistolet et <em>2</em> Arbalète nécessitent un achat,
-                <em> 3</em> Couteau et <em>4</em> Mains nues sont toujours disponibles. <em>F</em>{' '}
+                même en mouvement ; <em>1</em> Pistolet standard, <em>3</em> Couteau et <em>4</em>{' '}
+                Mains nues sont toujours disponibles. Le pistolet Impulsion et l’arbalète Cryo se
+                débloquent à la boutique avec les touches <em>1</em> et <em>2</em>. <em>F</em>{' '}
                 donne un coup lourd, maintiens <em>R</em> pour bloquer/parrer et <em>V</em> pour
                 esquiver dans la direction du mouvement (<em>Alt</em> fonctionne aussi). Sur mobile,
                 utilise les boutons de combat. Courir (<em>Maj</em>) et sauter (<em>Espace</em>)

@@ -71,8 +71,7 @@ export function VesperHUD({
       }
       if (disableShortcuts) return
       if (event.key === '1') {
-        if (ownedWeaponIds.includes('weapon_tactical_pistol')) onSelectSlot(1)
-        else onLockedWeapon()
+        onSelectSlot(1)
       } else if (event.key === '2') {
         if (ownedWeaponIds.includes('weapon_precision_crossbow')) onSelectSlot(2)
         else onLockedWeapon()
@@ -111,11 +110,10 @@ export function VesperHUD({
     label: string
     name: string
     unlocked: boolean
-    weapon?: RangedWeaponStats
   }> = [
-    { slot: 1, label: '1', name: slot1Weapon.name, unlocked: ownedWeaponIds.includes('weapon_tactical_pistol'), weapon: slot1Weapon },
-    { slot: 2, label: '2', name: slot2Weapon.name, unlocked: ownedWeaponIds.includes('weapon_precision_crossbow'), weapon: slot2Weapon },
-    { slot: 3, label: '3', name: slot3Weapon.name, unlocked: true, weapon: slot3Weapon },
+    { slot: 1, label: '1', name: slot1Weapon.name, unlocked: true },
+    { slot: 2, label: '2', name: slot2Weapon.name, unlocked: ownedWeaponIds.includes('weapon_precision_crossbow') },
+    { slot: 3, label: '3', name: slot3Weapon.name, unlocked: true },
     { slot: 4, label: '4', name: 'Mains nues', unlocked: true },
   ]
 
@@ -174,7 +172,7 @@ export function VesperHUD({
           <span style={{ minWidth: 24 }}>{hpPct}</span>
         </div>
         <span style={{ opacity: 0.35 }}>|</span>
-        <span title="3 morts = perte totale de l'équipement et retour au Hub">
+        <span title="3 morts = perte de l'équipement non cosmétique; les skins restent">
           Vies{' '}
           <span style={{ color: livesLeft <= 1 ? '#ef4444' : '#fbbf24' }}>
             {'♥'.repeat(livesLeft)}
@@ -280,11 +278,12 @@ export function VesperHUD({
       <div
         style={{
           position: 'absolute',
-          bottom: 72,
-          left: '50%',
-          transform: 'translateX(-50%)',
+          bottom: touchControls ? 160 : 72,
+          left: touchControls ? 24 : '50%',
+          transform: touchControls ? undefined : 'translateX(-50%)',
+          flexDirection: touchControls ? 'column' : 'row',
           display: 'flex',
-          gap: '8px',
+          gap: touchControls ? '7px' : '8px',
           pointerEvents: 'auto',
         }}
       >
@@ -302,10 +301,14 @@ export function VesperHUD({
               }}
               style={{
                 display: 'inline-flex',
+                width: touchControls ? 48 : undefined,
+                height: touchControls ? 48 : undefined,
                 alignItems: 'center',
-                gap: '6px',
-                padding: '6px 11px',
-                borderRadius: '8px',
+                justifyContent: 'center',
+                flexDirection: touchControls ? 'column' : 'row',
+                gap: touchControls ? 0 : '6px',
+                padding: touchControls ? 0 : '6px 11px',
+                borderRadius: touchControls ? '50%' : '8px',
                 border: `1px solid ${active ? '#f97316' : unlocked ? 'rgba(148, 163, 184, 0.35)' : 'rgba(148, 163, 184, 0.18)'}`,
                 background: active ? 'rgba(249, 115, 22, 0.24)' : 'rgba(11, 14, 20, 0.8)',
                 color: !unlocked ? '#64748b' : active ? '#fed7aa' : '#cbd5e1',
@@ -318,15 +321,33 @@ export function VesperHUD({
             >
               <span
                 style={{
-                  padding: '1px 5px',
-                  borderRadius: '4px',
-                  background: active ? 'rgba(249, 115, 22, 0.4)' : 'rgba(148, 163, 184, 0.2)',
-                  fontSize: '11px',
+                  padding: touchControls ? 0 : '1px 5px',
+                  borderRadius: touchControls ? 0 : '4px',
+                  background: touchControls
+                    ? 'transparent'
+                    : active
+                      ? 'rgba(249, 115, 22, 0.4)'
+                      : 'rgba(148, 163, 184, 0.2)',
+                  fontSize: touchControls ? '10px' : '11px',
                 }}
               >
                 {label}
               </span>
-              <span>{unlocked ? name : '🔒 Boutique'}</span>
+              <span style={touchControls ? { fontSize: '8px', lineHeight: 1 } : undefined}>
+                {touchControls
+                  ? unlocked
+                    ? slot === 1
+                      ? 'PIST'
+                      : slot === 2
+                        ? 'ARB'
+                        : slot === 3
+                          ? 'COUT'
+                          : 'POING'
+                    : 'LOCK'
+                  : unlocked
+                    ? name
+                    : '🔒 Boutique'}
+              </span>
             </button>
           )
         })}
@@ -338,10 +359,10 @@ export function VesperHUD({
           aria-label="Actions de combat Vesper"
           style={{
             position: 'absolute',
-            right: 16,
-            bottom: 112,
-            display: 'flex',
-            flexDirection: 'column',
+            right: 18,
+            bottom: 'calc(18px + env(safe-area-inset-bottom))',
+            display: 'grid',
+            gridTemplateColumns: 'repeat(2, 58px)',
             gap: 8,
             pointerEvents: 'auto',
           }}
@@ -349,7 +370,7 @@ export function VesperHUD({
           <CombatButton label="TIR" title="Tirer / attaque rapide" onClick={onFire} accent="#f97316" />
           <CombatButton label="LOURD" title="Coup lourd (F)" onClick={onHeavyAttack} accent="#ef4444" />
           <CombatButton
-            label={isGuarding ? 'GARDE' : 'GARDER'}
+            label="GARDE"
             title="Maintenir pour bloquer ou parer (R)"
             active={isGuarding}
             accent="#38bdf8"
@@ -361,7 +382,7 @@ export function VesperHUD({
             onPointerCancel={() => onGuardChange(false)}
             onPointerLeave={() => onGuardChange(false)}
           />
-          <CombatButton label="ESQUIVE" title="Esquive directionnelle (V)" onClick={onDodge} accent="#a78bfa" />
+          <CombatButton label="ESQ." title="Esquive directionnelle (V)" onClick={onDodge} accent="#a78bfa" />
         </div>
       )}
     </div>
@@ -400,14 +421,14 @@ function CombatButton({
       onPointerCancel={onPointerCancel}
       onPointerLeave={onPointerLeave}
       style={{
-        minWidth: 68,
-        minHeight: 44,
-        padding: '7px 10px',
-        borderRadius: 10,
+        width: 58,
+        height: 58,
+        padding: 4,
+        borderRadius: '50%',
         border: `1px solid ${accent}`,
         background: active ? `${accent}55` : 'rgba(11, 14, 20, 0.82)',
         color: '#f8fafc',
-        fontSize: 10,
+        fontSize: 9,
         fontWeight: 800,
         cursor: 'pointer',
         touchAction: 'none',

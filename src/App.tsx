@@ -655,7 +655,7 @@ export default function App() {
           setVesperHp(100)
           setVesperDeaths(0)
           setVesperKills(0)
-          setRangeWeaponSlot(3)
+          setRangeWeaponSlot(1)
           setVesperGuarding(false)
           setVesperShieldActive(false)
           showToast(`3e mort ! Tout perdu · ${ev.newDelix} DLX laissés pour recommencer`)
@@ -971,7 +971,7 @@ export default function App() {
               ? 2
               : weaponId === 'weapon_combat_knife'
                 ? 3
-                : 3,
+                : 1,
         )
         setVesperHp(100)
         setVesperDeaths(0)
@@ -1085,8 +1085,10 @@ export default function App() {
           weapon: slot3Weapon,
         }
       }
-      if (rangeWeaponSlot === 1 && economy.ownedIds.includes('weapon_tactical_pistol')) {
-        return { weaponId: 'weapon_tactical_pistol', weapon: slot1Weapon }
+      if (rangeWeaponSlot === 1) {
+        return economy.ownedIds.includes('weapon_tactical_pistol')
+          ? { weaponId: 'weapon_tactical_pistol', weapon: slot1Weapon }
+          : { weaponId: 'pistol_standard', weapon: slot1Weapon }
       }
       if (rangeWeaponSlot === 2 && economy.ownedIds.includes('weapon_precision_crossbow')) {
         return { weaponId: 'weapon_precision_crossbow', weapon: slot2Weapon }
@@ -1160,17 +1162,13 @@ export default function App() {
 
   const handleSelectVesperSlot = useCallback(
     (slot: 1 | 2 | 3 | 4) => {
-      if (slot === 1 && !economy.ownedIds.includes('weapon_tactical_pistol')) {
-        showToast('Pistolet verrouillé · à acheter dans la boutique')
-        return
-      }
       if (slot === 2 && !economy.ownedIds.includes('weapon_precision_crossbow')) {
         showToast('Arbalète verrouillée · à acheter dans la boutique')
         return
       }
       setRangeWeaponSlot(slot)
       const weaponId =
-        slot === 1
+        slot === 1 && economy.ownedIds.includes('weapon_tactical_pistol')
           ? 'weapon_tactical_pistol'
           : slot === 2
             ? 'weapon_precision_crossbow'
@@ -1274,6 +1272,7 @@ export default function App() {
         nickname={nickname}
         connectionStatus={networkSnapshot.status}
         playerCount={networkSnapshot.playerCount}
+        isVesperActive={isVesperActive}
         onChangeNickname={handleChangeNickname}
         onTriggerEmote={handleTriggerEmote}
         onToggleSprint={() => setSprintToggled((prev) => !prev)}
