@@ -234,10 +234,13 @@ export async function loadAccountById(id: string): Promise<AccountProfile | null
   )
   const row = result.rows[0]
   if (!row) return null
-  const items = await pool.query<{ catalog_item_id: string; quantity: number }>(
-    'SELECT catalog_item_id, quantity FROM inventory_items WHERE player_id = $1 ORDER BY catalog_item_id',
-    [id],
-  )
+  const [items, bestScores] = await Promise.all([
+    pool.query<{ catalog_item_id: string; quantity: number }>(
+      'SELECT catalog_item_id, quantity FROM inventory_items WHERE player_id = $1 ORDER BY catalog_item_id',
+      [id],
+    ),
+    loadPlayerBestScores(id),
+  ])
   return {
     id: row.id,
     email: row.email,
@@ -246,7 +249,7 @@ export async function loadAccountById(id: string): Promise<AccountProfile | null
     equipment: row.equipment ?? {},
     delix: row.delix_balance,
     inventory: items.rows.map((item) => ({ itemId: item.catalog_item_id, quantity: item.quantity })),
-    bestScores: await loadPlayerBestScores(id),
+    bestScores,
   }
 }
 
@@ -376,10 +379,13 @@ export async function findAccountBySessionToken(token: string): Promise<AccountP
   )
   const row = result.rows[0]
   if (!row) return null
-  const items = await pool.query<{ catalog_item_id: string; quantity: number }>(
-    'SELECT catalog_item_id, quantity FROM inventory_items WHERE player_id = $1 ORDER BY catalog_item_id',
-    [row.id],
-  )
+  const [items, bestScores] = await Promise.all([
+    pool.query<{ catalog_item_id: string; quantity: number }>(
+      'SELECT catalog_item_id, quantity FROM inventory_items WHERE player_id = $1 ORDER BY catalog_item_id',
+      [row.id],
+    ),
+    loadPlayerBestScores(row.id),
+  ])
   return {
     id: row.id,
     email: row.email,
@@ -388,7 +394,7 @@ export async function findAccountBySessionToken(token: string): Promise<AccountP
     equipment: row.equipment ?? {},
     delix: row.delix_balance,
     inventory: items.rows.map((item) => ({ itemId: item.catalog_item_id, quantity: item.quantity })),
-    bestScores: await loadPlayerBestScores(row.id),
+    bestScores,
   }
 }
 
